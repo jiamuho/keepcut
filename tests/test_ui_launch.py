@@ -59,3 +59,30 @@ def test_commercial_state_transitions(qapp, tmp_path):
     assert window.btn_dispatch.isEnabled() is True
     assert window.group_list.count() == 2
     assert "连拍组 01" in window.group_list.item(0).text()
+
+
+def test_photo_card_widget_back_view_layout(qapp, tmp_path):
+    """测试核审卡片控件：紧凑顶栏无死黑，支持氛围背影标签正确渲染"""
+    from ui.widgets.comparison_view import PhotoCardWidget
+    from core.data_models import FaceMetric
+
+    test_img = tmp_path / "test_back.jpg"
+    from PIL import Image
+    import numpy as np
+    Image.fromarray(np.zeros((400, 300, 3), dtype=np.uint8)).save(test_img)
+
+    item = ImageItem(stem="test_back", jpg_path=test_img, is_back_view=True)
+    item.primary_face = FaceMetric(
+        bbox=[50, 50, 200, 200],
+        sharpness=88.0,
+        is_back_view=True
+    )
+    item.final_score = 75.5
+
+    card = PhotoCardWidget(item, index=1)
+    # 验证氛围背影标签渲染正确，不含荒谬闭眼睁眼文本
+    assert "氛围背影" in card.face_metric_label.text()
+    assert "发丝锐度 88" in card.face_metric_label.text()
+    assert "75.5" in card.face_metric_label.text()
+    assert "睁眼" not in card.face_metric_label.text()
+    assert "闭眼" not in card.face_metric_label.text()

@@ -47,6 +47,20 @@ class PhotoRanker:
             item.final_score = 30.0
             return 30.0
 
+        # 氛围背影/侧背人像评分模式：免除睁眼与表情惩罚，综合评估主体发丝焦点与构图
+        if face.is_back_view or item.is_back_view:
+            max_s = max(max_group_sharpness or 120.0, 1.0)
+            rel_sharpness = min(1.0, face.sharpness / max_s)
+            sharpness_score = float(100.0 * (rel_sharpness ** 2))
+            aesthetic_val = item.aesthetic_score if item.aesthetic_score > 0 else 75.0
+            total_score = (
+                0.50 * sharpness_score +
+                0.30 * 85.0 +
+                0.20 * aesthetic_val
+            )
+            item.final_score = round(float(total_score), 1)
+            return item.final_score
+
         # 1. 组内相对清晰度得分 (以当前连拍组最高锐度为锚点 100 分，非线性平方加速衰减)
         max_s = max(max_group_sharpness or 120.0, 1.0)
         rel_sharpness = min(1.0, face.sharpness / max_s)

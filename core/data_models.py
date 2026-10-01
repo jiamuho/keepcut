@@ -38,6 +38,7 @@ class FaceMetric:
     pitch: float = 0.0  # 上下俯仰角
     roll: float = 0.0  # 平面旋转角
     landmarks: List[List[float]] = field(default_factory=list)  # 5 关键点坐标 [[x,y],...]
+    is_back_view: bool = False  # 是否为氛围背影/侧背影 (无正脸五官，豁免闭眼/表情质检)
 
 
 @dataclass
@@ -56,6 +57,7 @@ class ImageItem:
     # 人脸与画质指标
     faces: List[FaceMetric] = field(default_factory=list)
     primary_face: Optional[FaceMetric] = None
+    is_back_view: bool = False  # 是否为氛围背影/未检出正脸氛围照
     
     # 全局美学与综合评分
     aesthetic_score: float = 0.0  # 1.0 ~ 10.0

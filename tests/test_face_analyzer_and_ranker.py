@@ -193,3 +193,41 @@ def test_smiling_eye_protection():
     assert face_blink.is_smiling_eye is False
     assert face_blink.is_blinking is True
 
+
+def test_back_view_recognition_and_scoring():
+    """测试背影人像模式：免除闭眼一票否决，并基于发丝焦点与构图打分"""
+    ranker = PhotoRanker(default_keep_count=1)
+
+    # 1. 优秀的氛围背影人像：发丝焦点清晰
+    item_back = ImageItem(stem="BACK_01", jpg_path=Path("BACK_01.JPG"), is_back_view=True)
+    item_back.primary_face = FaceMetric(
+        sharpness=120.0,
+        eye_openness=1.0,
+        is_blinking=False,
+        is_defocused=False,
+        is_back_view=True
+    )
+
+    # 2. 严重脱焦的背影人像
+    item_back_blurry = ImageItem(stem="BACK_02", jpg_path=Path("BACK_02.JPG"), is_back_view=True)
+    item_back_blurry.is_vetoed = True
+    item_back_blurry.veto_reason = "主体发丝严重脱焦"
+    item_back_blurry.primary_face = FaceMetric(
+        sharpness=8.0,
+        eye_openness=1.0,
+        is_blinking=False,
+        is_defocused=True,
+        is_back_view=True
+    )
+
+    group = BurstGroup(group_id="BURST_BACK", items=[item_back, item_back_blurry])
+    ranker.rank_group(group)
+
+    # 验证脱焦被淘汰，优秀的背影成功入选精选且得分高
+    assert item_back_blurry.final_score == 0.0
+    assert item_back_blurry.is_selected is False
+
+    assert item_back.is_selected is True
+    assert item_back.final_score >= 80.0
+    assert group.best_item.stem == "BACK_01"
+

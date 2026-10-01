@@ -16,13 +16,13 @@ from utils.image_io import ImageIO
 class FaceAnalyzer:
     """人脸与画质多维质检器"""
 
-    # 3D 通用人脸基准模型 (用于 5 点 PnP 头部姿态解算)
+    # 3D 通用人脸基准模型 (OpenCV 图像标准系: X 向右, Y 向下, Z 向前)
     _MODEL_POINTS_3D = np.array([
-        [-30.0, 30.0, -30.0],   # 右眼 (图像视角左侧)
-        [30.0, 30.0, -30.0],    # 左眼 (图像视角右侧)
+        [-30.0, -30.0, -30.0],  # 右眼 (图像视角左侧)
+        [30.0, -30.0, -30.0],   # 左眼 (图像视角右侧)
         [0.0, 0.0, 0.0],        # 鼻尖
-        [-25.0, -40.0, -20.0],  # 右嘴角
-        [25.0, -40.0, -20.0]    # 左嘴角
+        [-25.0, 40.0, -20.0],   # 右嘴角
+        [25.0, 40.0, -20.0]     # 左嘴角
     ], dtype=np.float64)
 
     def __init__(
@@ -145,8 +145,16 @@ class FaceAnalyzer:
             item.primary_face = None
             return item
 
-        # 2. 选取画面中最大的人脸作为主体人脸 (面积最大)
-        primary = max(faces, key=lambda f: (f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1]))
+        # 2. 选取主体人脸：优先挑选正脸，若全为背影则选取主体背影
+        for f in faces:
+            if self._check_is_back_view(img, f):
+                f.is_back_view = True
+
+        frontal_faces = [f for f in faces if not f.is_back_view]
+        if frontal_faces:
+            primary = max(frontal_faces, key=lambda f: (f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1]))
+        else:
+            primary = max(faces, key=lambda f: (f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1]))
         
         # 挂载 5 个关键点坐标供特写控件高倍率放大
         raw_landmarks = getattr(primary, "_landmarks", None)
@@ -155,16 +163,23 @@ class FaceAnalyzer:
 
         item.primary_face = primary
 
-        # 3. 提取主体人脸详细指标 (在已纠正为直立的高清图上裁剪以准确评估眼部焦点)
+        # 3. 提取主体人脸或背影详细指标
         self._evaluate_face_details(img, primary)
+        if primary.is_back_view:
+            item.is_back_view = True
 
-        # 4. 双层漏斗硬门槛检票 (闭眼但拥有开怀月牙笑眼时予以审美豁免)
-        if primary.is_blinking and not primary.is_smiling_eye:
-            item.is_vetoed = True
-            item.veto_reason = "闭眼或眨眼中途"
-        elif primary.is_defocused:
-            item.is_vetoed = True
-            item.veto_reason = "眼部焦点脱焦模糊"
+        # 4. 双层漏斗硬门槛检票 (背影人像豁免闭眼淘汰，仅检验主体焦点)
+        if not primary.is_back_view:
+            if primary.is_blinking and not primary.is_smiling_eye:
+                item.is_vetoed = True
+                item.veto_reason = "闭眼或眨眼中途"
+            elif primary.is_defocused:
+                item.is_vetoed = True
+                item.veto_reason = "眼部焦点脱焦模糊"
+        else:
+            if primary.is_defocused:
+                item.is_vetoed = True
+                item.veto_reason = "主体发丝严重脱焦"
 
         return item
 
@@ -198,8 +213,58 @@ class FaceAnalyzer:
 
         return metrics
 
+    def _check_is_back_view(self, orig_img: np.ndarray, face: FaceMetric) -> bool:
+        """
+        检验人脸候选框是否为背影/后脑勺/伪检出：
+        1. 姿态角异常 (Yaw / Pitch 偏角过大)
+        2. 色彩构成 (深色头发占比过高且缺乏肉色皮肤)
+        3. 五官几何刚性畸变 (嘴宽与眼距比例严重失调)
+        """
+        landmarks = getattr(face, "_landmarks", None)
+        if landmarks is None or len(landmarks) < 5:
+            return False
+
+        h, w = orig_img.shape[:2]
+        r_eye = landmarks[0]
+        l_eye = landmarks[1]
+        r_mouth = landmarks[3]
+        l_mouth = landmarks[4]
+
+        eye_dist = float(np.linalg.norm(l_eye - r_eye))
+        mouth_width = float(np.linalg.norm(l_mouth - r_mouth))
+        geom_ratio = mouth_width / max(eye_dist, 1e-4)
+
+        if face.yaw == 0.0 and face.pitch == 0.0:
+            yaw, pitch, roll = self._estimate_head_pose(landmarks, w, h)
+            face.yaw = yaw
+            face.pitch = pitch
+            face.roll = roll
+
+        x1, y1, x2, y2 = face.bbox
+        crop = orig_img[max(0, y1):min(h, y2), max(0, x1):min(w, x2)]
+        if crop.size == 0:
+            return False
+
+        ycrcb = cv2.cvtColor(crop, cv2.COLOR_BGR2YCrCb)
+        y, cr, cb = cv2.split(ycrcb)
+        skin_mask = (cr >= 133) & (cr <= 173) & (cb >= 77) & (cb <= 127)
+        skin_ratio = float(np.mean(skin_mask))
+        dark_ratio = float(np.mean(y < 50))
+
+        # 低置信度候选框：若大量深色毛发且极少皮肤，或五官几何坍缩，或姿态角过大，判定为背影
+        if face.confidence < 0.55:
+            if dark_ratio > 0.50 and skin_ratio < 0.18:
+                return True
+            if geom_ratio < 0.30 or abs(face.yaw) > 50.0:
+                return True
+        else:
+            if dark_ratio > 0.70 and skin_ratio < 0.08:
+                return True
+
+        return False
+
     def _evaluate_face_details(self, orig_img: np.ndarray, face: FaceMetric):
-        """对主体人脸进行眼睛开合度、焦点锐度、姿态角与微笑微表情分析"""
+        """对主体人脸进行眼睛开合度、焦点锐度、姿态角与微笑微表情分析；对背影模式进行发丝与主体锐度分析"""
         landmarks = getattr(face, "_landmarks", None)
         if landmarks is None or len(landmarks) < 5:
             return
@@ -210,6 +275,31 @@ class FaceAnalyzer:
         nose = landmarks[2]   # 鼻尖 (x, y)
         r_mouth = landmarks[3] # 右嘴角 (x, y)
         l_mouth = landmarks[4] # 左嘴角 (x, y)
+
+        # 头部姿态估计 (Yaw, Pitch, Roll)
+        yaw, pitch, roll = self._estimate_head_pose(landmarks, w, h)
+        face.yaw = yaw
+        face.pitch = pitch
+        face.roll = roll
+
+        # 校验是否为背影 / 侧背影
+        if getattr(face, "is_back_view", False) or self._check_is_back_view(orig_img, face):
+            face.is_back_view = True
+            face.is_blinking = False
+            face.is_smiling_eye = False
+            face.eye_openness = 1.0  # 中性开合度，不扣分
+            face.smile_score = 0.5   # 中性表情分
+
+            # 计算主体发丝/头部轮廓区域的高频拉普拉斯锐度
+            x1, y1, x2, y2 = face.bbox
+            crop = orig_img[max(0, y1):min(h, y2), max(0, x1):min(w, x2)]
+            if crop.size > 0:
+                gray_crop = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+                face.sharpness = float(cv2.Laplacian(gray_crop, cv2.CV_64F).var())
+            else:
+                face.sharpness = 0.0
+            face.is_defocused = face.sharpness < (self.sharpness_threshold * 0.5)
+            return
 
         # 两眼瞳孔距离
         interocular = float(np.linalg.norm(l_eye - r_eye))
@@ -225,13 +315,7 @@ class FaceAnalyzer:
         # 睁眼度必须两只眼都达标 (合体取最小值)
         face.eye_openness = min(r_open, l_open)
 
-        # 2. 头部姿态估计 (Yaw, Pitch, Roll)
-        yaw, pitch, roll = self._estimate_head_pose(landmarks, w, h)
-        face.yaw = yaw
-        face.pitch = pitch
-        face.roll = roll
-
-        # 3. 嘴角上扬与笑容指数 (Smile Intensity)
+        # 2. 嘴角上扬与笑容指数 (Smile Intensity)
         mouth_width = float(np.linalg.norm(l_mouth - r_mouth))
         mouth_ratio = mouth_width / max(interocular, 1e-4)
 
@@ -243,7 +327,7 @@ class FaceAnalyzer:
         raw_smile = (mouth_ratio - 0.65) * 2.2 + (mouth_lift + 0.6) * 1.5
         face.smile_score = float(np.clip(raw_smile, 0.0, 1.0))
 
-        # 4. 杜氏微笑 (Duchenne Smile) 月牙笑眼保护机制
+        # 3. 杜氏微笑 (Duchenne Smile) 月牙笑眼保护机制
         # 摄影人类审美核心：开怀大笑时眼睛眯成弯月，绝不能判定为失误闭眼！
         is_big_smile = face.smile_score >= 0.55
         is_squinted_smile = face.eye_openness >= 0.18
