@@ -67,7 +67,11 @@ class PhotoCardWidget(QFrame):
         self.update_state_view()
 
     def _load_image(self):
-        pix = ImageIO.read_qpixmap(self.item.jpg_path, max_size=(640, 840))
+        pix = ImageIO.read_qpixmap(
+            self.item.jpg_path,
+            rotation_angle=self.item.rotation_angle,
+            max_size=(640, 840)
+        )
         if not pix.isNull():
             scaled = pix.scaled(320, 420, Qt.KeepAspectRatio, Qt.SmoothTransformation)
             self.img_label.setPixmap(scaled)

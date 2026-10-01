@@ -4,7 +4,7 @@
 
 import os
 from pathlib import Path
-from typing import List, Dict, Set, Optional
+from typing import List, Dict, Set, Optional, Tuple
 from core.data_models import ImageItem
 
 # 支持的主流相机 RAW 扩展名 (统一小写)
@@ -44,45 +44,49 @@ class FileScanner:
             raise FileNotFoundError(f"目录不存在或不是有效文件夹: {target_dir}")
 
         # 1. 预先建立 RAW 文件索引字典: { lower_stem: raw_path }
-        # 如果有多个不同 RAW 格式，以首个匹配为准
         raw_index: Dict[str, Path] = {}
-        # 收集所有 JPG 路径
-        jpg_paths: List[Path] = []
+        # 收集所有 JPG 路径与文件大小 (使用 os.scandir 批量获取文件属性，杜绝 SMB 网络千次 RPC 往返)
+        jpg_entries: List[Tuple[Path, int]] = []
 
-        iterator = target_dir.rglob("*") if recursive else target_dir.iterdir()
+        try:
+            with os.scandir(str(target_dir)) as it:
+                for entry in it:
+                    try:
+                        if not entry.is_file():
+                            continue
+                        name = entry.name
+                        # 快速提取后缀与主文件名
+                        dot_idx = name.rfind(".")
+                        if dot_idx == -1:
+                            continue
+                        ext = name[dot_idx:].lower()
+                        stem = name[:dot_idx]
+                        stem_key = stem.lower()
 
-        for entry in iterator:
-            if not entry.is_file():
-                continue
-
-            ext = entry.suffix.lower()
-            stem_key = entry.stem.lower()
-
-            if ext in SUPPORTED_RAW_EXTENSIONS:
-                if stem_key not in raw_index:
-                    raw_index[stem_key] = entry
-            elif ext in SUPPORTED_JPG_EXTENSIONS:
-                jpg_paths.append(entry)
+                        if ext in SUPPORTED_RAW_EXTENSIONS:
+                            if stem_key not in raw_index:
+                                raw_index[stem_key] = Path(entry.path)
+                        elif ext in SUPPORTED_JPG_EXTENSIONS:
+                            size = entry.stat().st_size
+                            jpg_entries.append((Path(entry.path), size))
+                    except (PermissionError, OSError):
+                        continue
+        except Exception as e:
+            raise OSError(f"读取目录失败: {e}")
 
         # 2. 组装 ImageItem 列表并绑定对应 RAW
         items: List[ImageItem] = []
-        for jpg_file in jpg_paths:
-            stem_key = jpg_file.stem.lower()
+        for jpg_path, size_bytes in jpg_entries:
+            stem_key = jpg_path.stem.lower()
             paired_raw = raw_index.get(stem_key)
-            
-            try:
-                size_bytes = jpg_file.stat().st_size
-            except OSError:
-                size_bytes = 0
 
             item = ImageItem(
-                stem=jpg_file.stem,
-                jpg_path=jpg_file,
+                stem=jpg_path.stem,
+                jpg_path=jpg_path,
                 raw_path=paired_raw,
                 file_size_bytes=size_bytes,
             )
             items.append(item)
 
-        # 默认按文件名升序排列
         items.sort(key=lambda x: x.stem)
         return items

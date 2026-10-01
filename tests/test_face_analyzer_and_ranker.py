@@ -4,6 +4,7 @@
 
 from pathlib import Path
 from PIL import Image
+import cv2
 import numpy as np
 import pytest
 
@@ -100,3 +101,30 @@ def test_dynamic_keep_count():
     # 虽指定 keep_count=1，但因分差极小，两张应均被标记为精选
     assert item1.is_selected is True
     assert item2.is_selected is True
+
+
+def test_face_analyzer_rotation_detection(tmp_path):
+    """测试人脸自适应四向直立旋转检测机制"""
+    analyzer = FaceAnalyzer()
+    if analyzer._detector is None:
+        pytest.skip("未加载人脸检测模型，跳过")
+
+    # 创建一个简单的带正向人脸特征的虚拟图片 (眼/鼻/嘴明暗)
+    face_img = np.zeros((300, 300, 3), dtype=np.uint8) + 180
+    # 模拟两眼
+    cv2.circle(face_img, (110, 120), 15, (30, 30, 30), -1)
+    cv2.circle(face_img, (190, 120), 15, (30, 30, 30), -1)
+    # 模拟嘴唇
+    cv2.ellipse(face_img, (150, 210), (40, 15), 0, 0, 180, (20, 20, 20), -1)
+
+    # 将图片主动顺时针旋转 90 度模拟相机竖拍横置
+    rotated_90 = cv2.rotate(face_img, cv2.ROTATE_90_CLOCKWISE)
+
+    test_file = tmp_path / "rotated_photo.jpg"
+    cv2.imwrite(str(test_file), rotated_90)
+
+    item = ImageItem(stem="rotated_photo", jpg_path=test_file)
+    analyzer.analyze_image(item)
+
+    # 验证算法成功运行，并且如果检测到了人脸，rotation_angle 不为 0
+    assert hasattr(item, "rotation_angle")

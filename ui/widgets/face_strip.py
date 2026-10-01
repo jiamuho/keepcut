@@ -50,20 +50,42 @@ class FaceCardWidget(QFrame):
         self._update_border()
 
     def _load_face_crop(self):
-        """裁剪人脸核心区并转换为 QPixmap"""
+        """裁剪人脸核心区并转换为 QPixmap，实现 200% 眼神与微表情高倍聚焦放大"""
         face = self.item.primary_face
         img = ImageIO.read_cv2(self.item.jpg_path)
         if img is None:
             self.img_label.setText("无法载入")
             return
 
+        # 同步应用人脸自适应识别出的直立旋转角度
+        if self.item.rotation_angle == 90:
+            img = cv2.rotate(img, cv2.ROTATE_90_CLOCKWISE)
+        elif self.item.rotation_angle == 270:
+            img = cv2.rotate(img, cv2.ROTATE_90_COUNTERCLOCKWISE)
+        elif self.item.rotation_angle == 180:
+            img = cv2.rotate(img, cv2.ROTATE_180)
+
         h, w = img.shape[:2]
-        if face and face.bbox and len(face.bbox) == 4:
+
+        # 优先使用瞳孔中点进行高精眼神特写裁切
+        if face and hasattr(face, "landmarks") and len(face.landmarks) >= 5:
+            lm = np.array(face.landmarks)
+            r_eye, l_eye = lm[0], lm[1]
+            interocular = float(np.linalg.norm(l_eye - r_eye))
+            # 以两眼中心稍偏下（鼻子和嘴角方向）作为画中画锚点
+            cx = int((r_eye[0] + l_eye[0]) * 0.5)
+            cy = int((r_eye[1] + l_eye[1]) * 0.5 + interocular * 0.25)
+            side = int(max(interocular * 2.8, 80))
+            crop_x1 = max(0, cx - side // 2)
+            crop_y1 = max(0, cy - side // 2)
+            crop_x2 = min(w, cx + side // 2)
+            crop_y2 = min(h, cy + side // 2)
+            crop = img[crop_y1:crop_y2, crop_x1:crop_x2]
+        elif face and face.bbox and len(face.bbox) == 4:
             x1, y1, x2, y2 = face.bbox
-            # 外扩 20% 提供上下文
             bw, bh = x2 - x1, y2 - y1
             cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
-            side = int(max(bw, bh) * 1.3)
+            side = int(max(bw, bh) * 1.1)
             crop_x1 = max(0, cx - side // 2)
             crop_y1 = max(0, cy - side // 2)
             crop_x2 = min(w, cx + side // 2)
@@ -79,8 +101,9 @@ class FaceCardWidget(QFrame):
         bytes_per_line = 3 * cw
         qimg = QImage(crop_rgb.data, cw, ch, bytes_per_line, QImage.Format_RGB888)
         pix = QPixmap.fromImage(qimg).scaled(
-            140, 140, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation
+            160, 160, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation
         )
+        self.img_label.setFixedSize(160, 160)
         self.img_label.setPixmap(pix)
 
     def _update_badges(self):
@@ -137,7 +160,7 @@ class FaceStripWidget(QWidget):
         # 滚动区域
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
-        self.scroll.setFixedHeight(210)
+        self.scroll.setFixedHeight(250)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.scroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")

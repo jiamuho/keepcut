@@ -36,6 +36,7 @@ class FaceMetric:
     yaw: float = 0.0  # 左右偏航角
     pitch: float = 0.0  # 上下俯仰角
     roll: float = 0.0  # 平面旋转角
+    landmarks: List[List[float]] = field(default_factory=list)  # 5 关键点坐标 [[x,y],...]
 
 
 @dataclass
@@ -65,6 +66,7 @@ class ImageItem:
     group_id: str = ""  # 所属连拍组 ID
     is_selected: bool = False  # 是否被选入精选
     is_manually_modified: bool = False  # 用户是否手动修改过选择状态
+    rotation_angle: int = 0  # 自动直立旋转校正角度 (0, 90, 180, 270)
 
 
 @dataclass

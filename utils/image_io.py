@@ -8,7 +8,7 @@ from typing import Optional, Tuple
 import cv2
 import numpy as np
 from PIL import Image, ImageOps
-from PySide6.QtGui import QImage, QPixmap, QImageReader
+from PySide6.QtGui import QImage, QPixmap, QImageReader, QTransform
 from PySide6.QtCore import Qt
 
 
@@ -19,47 +19,46 @@ class ImageIO:
     def read_cv2(image_path: str | Path) -> Optional[np.ndarray]:
         """
         安全读取图片为 BGR OpenCV 格式：
-        1. 兼容包含中文、空格及特殊字符的 Windows 绝对路径；
-        2. 自动检测并校正 EXIF Orientation (避免相机竖拍横置)。
+        1. 兼容包含中文、空格及网络 SMB 路径 (\\\\192.168.1.188\\...)；
+        2. 基于 PIL ImageOps.exif_transpose 自动执行原生硬件级 EXIF 旋转；
+        3. 安全兜底采用二进制流从内存解码。
         """
-        path = Path(image_path)
-        if not path.exists():
-            return None
-
+        path_str = str(Path(image_path))
         try:
-            # 1. 使用二进制流读取，彻底解决 Windows C 库 fopen 中文路径崩溃
-            img_bytes = np.fromfile(str(path), dtype=np.uint8)
+            # 优先使用 Pillow 的 ImageOps.exif_transpose 完美处理包括松下 Lumix 在内的所有厂商 EXIF 竖拍标记
+            with Image.open(path_str) as pil_img:
+                transposed = ImageOps.exif_transpose(pil_img)
+                rgb_arr = np.array(transposed)
+                if len(rgb_arr.shape) == 2:  # 灰度图转 BGR
+                    return cv2.cvtColor(rgb_arr, cv2.COLOR_GRAY2BGR)
+                elif rgb_arr.shape[2] == 4:  # RGBA 转 BGR
+                    return cv2.cvtColor(rgb_arr, cv2.COLOR_RGBA2BGR)
+                else:
+                    return cv2.cvtColor(rgb_arr, cv2.COLOR_RGB2BGR)
+        except Exception:
+            pass
+
+        # 兜底降级方案：二进制流解码
+        try:
+            img_bytes = np.fromfile(path_str, dtype=np.uint8)
             img = cv2.imdecode(img_bytes, cv2.IMREAD_COLOR)
-            if img is None:
-                return None
-
-            # 2. 读取 EXIF 中的 Orientation 标签并做几何旋转
-            orientation = ImageIO._get_orientation(path)
-            if orientation == 3:  # 旋转 180 度
-                img = cv2.rotate(img, cv2.ROTATE_180)
-            elif orientation == 6:  # 顺时针旋转 90 度 (竖拍常见)
-                img = cv2.rotate(img, cv2.ROTATE_90_CLOCKWISE)
-            elif orientation == 8:  # 逆时针旋转 90 度 (顺时针 270 度)
-                img = cv2.rotate(img, cv2.ROTATE_90_COUNTERCLOCKWISE)
-
             return img
         except Exception as e:
-            print(f"[ImageIO] 读取图像异常 {path}: {e}")
+            print(f"[ImageIO] 读取图像异常 {path_str}: {e}")
             return None
 
     @staticmethod
     def read_qpixmap(
         image_path: str | Path,
+        rotation_angle: int = 0,
         max_size: Optional[Tuple[int, int]] = None
     ) -> QPixmap:
         """
         使用 Qt 官方推荐的 QImageReader 读取并自动处理 EXIF 旋转。
-        :param image_path: 图片路径
-        :param max_size: (max_w, max_h) 缩放约束，提高渲染大图效率
+        支持叠加传入人脸自适应纠正的 rotation_angle (0, 90, 180, 270)。
         """
-        path_str = str(Path(image_path).resolve())
+        path_str = str(Path(image_path))
         reader = QImageReader(path_str)
-        # 核心关键：指示 Qt 自动依据 EXIF 旋转矩阵矫正为直立画面
         reader.setAutoTransform(True)
 
         if max_size:
@@ -69,18 +68,20 @@ class ImageIO:
 
         img = reader.read()
         if img.isNull():
-            return QPixmap()
-        return QPixmap.fromImage(img)
+            # 兜底通过 read_cv2 转换
+            cv_img = ImageIO.read_cv2(image_path)
+            if cv_img is None:
+                return QPixmap()
+            ch, cw = cv_img.shape[:2]
+            rgb = cv2.cvtColor(cv_img, cv2.COLOR_BGR2RGB)
+            qimg = QImage(rgb.data, cw, ch, 3 * cw, QImage.Format_RGB888)
+            pix = QPixmap.fromImage(qimg)
+        else:
+            pix = QPixmap.fromImage(img)
 
-    @staticmethod
-    def _get_orientation(path: Path) -> int:
-        """快速提取 EXIF Orientation 方向值"""
-        try:
-            with Image.open(path) as pil_img:
-                exif = pil_img.getexif()
-                if exif:
-                    # 0x0112 是 EXIF 标准 Orientation 标签
-                    return exif.get(0x0112, 1)
-        except Exception:
-            pass
-        return 1
+        # 如果人脸自适应识别出额外的旋转补偿角度，执行 QTransform 几何旋转
+        if rotation_angle != 0 and not pix.isNull():
+            t = QTransform().rotate(rotation_angle)
+            pix = pix.transformed(t, Qt.SmoothTransformation)
+
+        return pix

@@ -42,6 +42,10 @@ class BurstCluster:
         """
         try:
             with Image.open(image_path) as img:
+                try:
+                    img.draft("L", (32, 32))
+                except Exception:
+                    pass
                 # 调整为 (width=hash_size + 1, height=hash_size)，转灰度
                 resized = img.convert("L").resize(
                     (hash_size + 1, hash_size),

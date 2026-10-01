@@ -57,7 +57,7 @@ class ExifParser:
                 if date_str and isinstance(date_str, str):
                     try:
                         # 格式通常为 "YYYY:MM:DD HH:MM:SS"
-                        base_dt = datetime.strptime(date_str.strip()[:19], "%Y:%M:%d %H:%M:%S")
+                        base_dt = datetime.strptime(date_str.strip()[:19], "%Y:%m:%d %H:%M:%S")
                         sub_micro = 0
                         if subsec_str and isinstance(subsec_str, str):
                             # 提取前 6 位微秒

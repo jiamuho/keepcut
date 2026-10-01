@@ -28,14 +28,14 @@ class FaceAnalyzer:
     def __init__(
         self,
         model_path: Optional[str | Path] = None,
-        score_threshold: float = 0.6,
+        score_threshold: float = 0.35,
         nms_threshold: float = 0.3,
         sharpness_threshold: float = 25.0,
         blink_threshold: float = 0.35,
     ):
         """
         :param model_path: YuNet ONNX 模型路径
-        :param score_threshold: 人脸置信度阈值
+        :param score_threshold: 人脸置信度阈值 (调整至 0.35，提升全身小人脸召回率)
         :param nms_threshold: 非极大值抑制阈值
         :param sharpness_threshold: 人眼区域拉普拉斯方差脱焦下限阈值
         :param blink_threshold: 眼睛开合度下限阈值 (低于此值判定为闭眼)
@@ -53,12 +53,26 @@ class FaceAnalyzer:
         self._init_detector()
 
     def _init_detector(self):
-        """初始化 YuNet 检测器"""
+        """初始化 YuNet 检测器 (支持中文工作区路径安全加载)"""
         if self.model_path.exists():
             try:
-                # 初始设定默认输入尺寸为 640x640，推断时动态调整
+                import tempfile
+                import shutil
+                # 针对 Windows OpenCV C++ 无法打开含中文字符 ONNX 路径的致命底层 Bug，
+                # 将模型自动镜像至系统纯 ASCII 临时目录供 OpenCV 解析
+                safe_model_path = self.model_path
+                try:
+                    str(self.model_path).encode("ascii")
+                except UnicodeEncodeError:
+                    temp_dir = Path(tempfile.gettempdir()) / "glint_models"
+                    temp_dir.mkdir(parents=True, exist_ok=True)
+                    safe_temp_file = temp_dir / self.model_path.name
+                    if not safe_temp_file.exists() or safe_temp_file.stat().st_size != self.model_path.stat().st_size:
+                        shutil.copy2(self.model_path, safe_temp_file)
+                    safe_model_path = safe_temp_file
+
                 self._detector = cv2.FaceDetectorYN.create(
-                    str(self.model_path),
+                    str(safe_model_path),
                     "",
                     (640, 640),
                     self.score_threshold,
@@ -74,6 +88,7 @@ class FaceAnalyzer:
     def analyze_image(self, item: ImageItem) -> ImageItem:
         """
         全流程分析单张照片的主体人脸质量与画质，并将结果回填至 item。
+        包含四向自动旋转人脸自适应识别，彻底解决相机竖拍横置漏检问题。
         """
         img = ImageIO.read_cv2(item.jpg_path)
         if img is None:
@@ -95,7 +110,29 @@ class FaceAnalyzer:
             detect_w, detect_h = w, h
             small_img = img
 
+        # 首先在默认方向进行检测
         faces = self._detect_faces(small_img, detect_w, detect_h, scale)
+        best_angle = 0
+
+        # 四向自适应人脸直立化：如果在当前方向未检出人脸，依次在 90°(顺)、270°(逆)、180° 尝试检测
+        if not faces:
+            rotations = [
+                (90, cv2.ROTATE_90_CLOCKWISE),
+                (270, cv2.ROTATE_90_COUNTERCLOCKWISE),
+                (180, cv2.ROTATE_180),
+            ]
+            for angle, rot_code in rotations:
+                test_small = cv2.rotate(small_img, rot_code)
+                th, tw = test_small.shape[:2]
+                test_faces = self._detect_faces(test_small, tw, th, scale)
+                if test_faces:
+                    faces = test_faces
+                    best_angle = angle
+                    # 将高清原图同步旋转为真身直立朝向
+                    img = cv2.rotate(img, rot_code)
+                    break
+
+        item.rotation_angle = best_angle
         item.faces = faces
 
         if not faces:
@@ -110,9 +147,15 @@ class FaceAnalyzer:
 
         # 2. 选取画面中最大的人脸作为主体人脸 (面积最大)
         primary = max(faces, key=lambda f: (f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1]))
+        
+        # 挂载 5 个关键点坐标供特写控件高倍率放大
+        raw_landmarks = getattr(primary, "_landmarks", None)
+        if raw_landmarks is not None:
+            primary.landmarks = raw_landmarks.tolist()
+
         item.primary_face = primary
 
-        # 3. 提取主体人脸详细指标 (在原尺寸高清图上裁剪以准确评估眼部焦点)
+        # 3. 提取主体人脸详细指标 (在已纠正为直立的高清图上裁剪以准确评估眼部焦点)
         self._evaluate_face_details(img, primary)
 
         # 4. 双层漏斗硬门槛检票

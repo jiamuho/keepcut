@@ -74,6 +74,19 @@ def test_exif_fallback_on_mock_images(sample_photo_dir):
         assert meta.capture_time is not None  # 应回退到系统时间，不报错
 
 
+def test_exif_parser_with_datetime(tmp_path):
+    """测试带有真实 EXIF DateTimeOriginal 标签的解析"""
+    test_img = tmp_path / "exif_test.jpg"
+    img = Image.new("RGB", (64, 64), color=(200, 100, 100))
+    exif = img.getexif()
+    # 0x9003 is DateTimeOriginal, 0x0132 is DateTime
+    exif[0x9003] = "2026:07:21 16:45:30"
+    img.save(test_img, "JPEG", exif=exif)
+
+    meta = ExifParser.parse(test_img)
+    assert meta.capture_time == datetime(2026, 7, 21, 16, 45, 30)
+
+
 def test_burst_cluster(sample_photo_dir):
     """测试连拍分组逻辑"""
     items = FileScanner.scan_directory(sample_photo_dir)
