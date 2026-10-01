@@ -224,64 +224,113 @@ class ProjectSetupWidget(QWidget):
         main_layout.addWidget(self.stack)
 
     def _create_empty_page(self) -> QWidget:
-        """未导入相册时的拖拽引导页"""
+        """未导入相册时的旗舰级实线极简引导页 (零虚线，高级平整微质感)"""
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setAlignment(Qt.AlignCenter)
-        layout.setSpacing(18)
+        layout.setContentsMargins(0, 0, 0, 0)
 
-        drop_box = QFrame()
-        drop_box.setFixedSize(580, 320)
-        drop_box.setStyleSheet("""
-            QFrame {
-                background-color: #1a1c22;
-                border: 2px dashed #374151;
-                border-radius: 12px;
+        # 核心主卡片容器 (纯净实线、圆角16px、深色微渐变底色)
+        card = QFrame()
+        card.setObjectName("empty_state_card")
+        card.setFixedSize(580, 330)
+        card.setStyleSheet("""
+            #empty_state_card {
+                background-color: #1c1f26;
+                border: 1px solid #2d3340;
+                border-radius: 16px;
             }
-            QFrame:hover {
-                border-color: #10b981;
-                background-color: #1e222a;
+            #empty_state_card:hover {
+                border-color: #3b4252;
+                background-color: #1e222b;
+            }
+            #empty_state_card QLabel {
+                border: none;
+                background: transparent;
             }
         """)
-        box_layout = QVBoxLayout(drop_box)
-        box_layout.setAlignment(Qt.AlignCenter)
-        box_layout.setSpacing(14)
+
+        card_layout = QVBoxLayout(card)
+        card_layout.setAlignment(Qt.AlignCenter)
+        card_layout.setContentsMargins(32, 26, 32, 26)
+        card_layout.setSpacing(14)
+
+        # 1. 顶部相机图标底座 (64x64 圆角深灰底座，内嵌晶莹相机)
+        icon_box = QFrame()
+        icon_box.setFixedSize(64, 64)
+        icon_box.setStyleSheet("""
+            background-color: #242934;
+            border: 1px solid #353c4d;
+            border-radius: 16px;
+        """)
+        ib_layout = QVBoxLayout(icon_box)
+        ib_layout.setContentsMargins(0, 0, 0, 0)
+        ib_layout.setAlignment(Qt.AlignCenter)
 
         icon_label = QLabel("📷")
-        icon_label.setStyleSheet("font-size: 54px; background: transparent;")
+        icon_label.setStyleSheet("font-size: 32px; border: none; background: transparent;")
         icon_label.setAlignment(Qt.AlignCenter)
-        box_layout.addWidget(icon_label)
+        ib_layout.addWidget(icon_label)
+        card_layout.addWidget(icon_box, 0, Qt.AlignCenter)
 
-        title = QLabel("将相机照片文件夹拖入此处，或点击浏览选择")
-        title.setStyleSheet("font-size: 16px; font-weight: bold; color: #f1f5f9; background: transparent;")
+        # 2. 标题与副标题 (层级清晰，无任何边框杂乱)
+        title = QLabel("将照片文件夹拖拽至此 开始选片")
+        title.setStyleSheet("font-size: 16px; font-weight: bold; color: #f8fafc;")
         title.setAlignment(Qt.AlignCenter)
-        box_layout.addWidget(title)
+        card_layout.addWidget(title)
 
-        subtitle = QLabel("支持松下 (.RW2)、尼康 (.NEF)、索尼 (.ARW) 等相机 RAW 伴随 JPG 极速选优")
-        subtitle.setStyleSheet("font-size: 12px; color: #94a3b8; background: transparent;")
+        subtitle = QLabel("支持自动配对相机 RAW 原片 · 毫秒级 AI 人脸质检与连拍选优")
+        subtitle.setStyleSheet("font-size: 12px; color: #94a3b8;")
         subtitle.setAlignment(Qt.AlignCenter)
-        box_layout.addWidget(subtitle)
+        card_layout.addWidget(subtitle)
 
+        # 3. 支持格式微胶囊标签栏 (精致轻量)
+        format_box = QHBoxLayout()
+        format_box.setSpacing(8)
+        format_box.setAlignment(Qt.AlignCenter)
+
+        for fmt_tag in ["RW2 松下", "NEF 尼康", "ARW 索尼", "CR3 佳能", "JPG / JPEG"]:
+            pill = QLabel(fmt_tag)
+            pill.setStyleSheet("""
+                background-color: #232833;
+                color: #94a3b8;
+                border: 1px solid #333a4a;
+                border-radius: 4px;
+                padding: 3px 8px;
+                font-size: 11px;
+                font-weight: 500;
+            """)
+            format_box.addWidget(pill)
+        card_layout.addLayout(format_box)
+
+        card_layout.addSpacing(6)
+
+        # 4. 居中主行动按钮
         btn_browse = QPushButton("📁 浏览打开相册")
-        btn_browse.setFixedSize(160, 42)
+        btn_browse.setFixedSize(160, 40)
+        btn_browse.setCursor(Qt.PointingHandCursor)
         btn_browse.setStyleSheet("""
             QPushButton {
-                background-color: #2e3440;
-                border: 1px solid #4c566a;
+                background-color: #2b313d;
+                border: 1px solid #434c5e;
                 border-radius: 6px;
-                color: #eceff4;
+                color: #f1f5f9;
                 font-weight: bold;
                 font-size: 13px;
             }
             QPushButton:hover {
-                background-color: #3b4252;
+                background-color: #363e4e;
                 border-color: #10b981;
+                color: #ffffff;
+            }
+            QPushButton:pressed {
+                background-color: #222731;
             }
         """)
         btn_browse.clicked.connect(self.browse_clicked.emit)
-        box_layout.addWidget(btn_browse, 0, Qt.AlignCenter)
+        card_layout.addWidget(btn_browse, 0, Qt.AlignCenter)
 
-        layout.addWidget(drop_box)
+        layout.addWidget(card)
         return page
 
     def _create_ready_page(self) -> QWidget:
