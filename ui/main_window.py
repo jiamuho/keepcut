@@ -153,12 +153,14 @@ class MainWindow(QMainWindow):
         self.active_group: Optional[BurstGroup] = None
         self.learner = PreferenceLearner()
         self.last_dispatched_dir: Optional[Path] = None
+        self.last_keep_mode: int = 1
+        self.last_dynamic_keep: bool = False
 
         self._init_ui()
         self.setStyleSheet(DARK_THEME_QSS)
 
     def _init_ui(self):
-        # 1. 顶部工具栏
+        # 1. 顶部工具栏 (按状态区分，未分析前绝不展示重复控件)
         self.toolbar = QToolBar("主控制栏")
         self.toolbar.setMovable(False)
         self.addToolBar(self.toolbar)
@@ -172,21 +174,16 @@ class MainWindow(QMainWindow):
         self.lbl_path.setStyleSheet("color: #94a3b8; padding-right: 12px;")
         self.toolbar.addWidget(self.lbl_path)
 
-        self.toolbar.addSeparator()
+        self.sep_workstation = self.toolbar.addSeparator()
 
-        # 保留策略
-        self.toolbar.addWidget(QLabel("每组保留:"))
-        self.cb_keep = QComboBox()
-        self.cb_keep.addItems(["1 张 (最佳Top 1)", "2 张 (优选Top 2)", "动态分差 (分差<3%同时保留)"])
-        self.toolbar.addWidget(self.cb_keep)
+        # 工作台专属控件 (分析完成后才显现，彻底杜绝与中间看板重复)
+        self.lbl_keep_toolbar = QLabel("每组保留:")
+        self.toolbar.addWidget(self.lbl_keep_toolbar)
 
-        # 开始分析按钮
-        self.btn_analyze = QPushButton("⚡ 开始智能分析")
-        self.btn_analyze.setEnabled(False)
-        self.btn_analyze.clicked.connect(self._on_start_analysis_from_toolbar)
-        self.toolbar.addWidget(self.btn_analyze)
-
-        self.toolbar.addSeparator()
+        self.cb_keep_toolbar = QComboBox()
+        self.cb_keep_toolbar.addItems(["1 张 (最佳Top 1)", "2 张 (优选Top 2)", "动态分差 (分差<3%同时保留)"])
+        self.cb_keep_toolbar.currentIndexChanged.connect(self._on_keep_count_changed_in_workstation)
+        self.toolbar.addWidget(self.cb_keep_toolbar)
 
         # 一键确认分流大按钮
         self.btn_dispatch = QPushButton("🚀 一键分流到 _精选 文件夹")
@@ -207,6 +204,9 @@ class MainWindow(QMainWindow):
         self.btn_pref = QPushButton("⚙ 审美偏好")
         self.btn_pref.clicked.connect(self._on_open_preferences)
         self.toolbar.addWidget(self.btn_pref)
+
+        # 初始状态下：隐藏工作台专属按钮 (避免与中间看板产生重复)
+        self._set_workstation_toolbar_visible(False)
 
         # 2. 中间多状态堆叠区域 (QStackedWidget)
         self.stack = QStackedWidget()
@@ -265,6 +265,14 @@ class MainWindow(QMainWindow):
 
         self.status_bar.showMessage("就绪。请选择或拖入包含相机照片的文件夹。")
 
+    def _set_workstation_toolbar_visible(self, visible: bool):
+        """控制工具栏中工作台专属控件的显隐"""
+        self.sep_workstation.setVisible(visible)
+        self.lbl_keep_toolbar.setVisible(visible)
+        self.cb_keep_toolbar.setVisible(visible)
+        self.btn_dispatch.setVisible(visible)
+        self.btn_undo.setVisible(visible and (self.last_dispatched_dir is not None))
+
     # 拖拽目录支持
     def dragEnterEvent(self, event):
         if event.mimeData().hasUrls():
@@ -293,12 +301,14 @@ class MainWindow(QMainWindow):
             self.current_folder = folder
             self.items = items
             self.lbl_path.setText(str(self.current_folder))
-            self.btn_analyze.setEnabled(True)
 
             # 统计配对 RAW 数量
             raw_count = sum(1 for it in items if it.raw_path is not None)
             raw_exts = set(it.raw_path.suffix.upper() for it in items if it.raw_path)
             raw_exts_str = ", ".join(sorted(raw_exts))
+
+            # 重置为就绪状态，确保隐藏工具栏工作台按钮
+            self._set_workstation_toolbar_visible(False)
 
             # 刷新看板数据并切到状态 1 (反馈看板)
             self.ready_view.update_summary(
@@ -315,19 +325,14 @@ class MainWindow(QMainWindow):
         except Exception as e:
             QMessageBox.critical(self, "读取失败", f"扫描照片目录失败: {e}")
 
-    def _on_start_analysis_from_toolbar(self):
-        idx = self.cb_keep.currentIndex()
-        keep_mode = 1 if idx == 0 else (2 if idx == 1 else 1)
-        dynamic_keep = (idx == 2)
-        self._start_analysis_with_options(keep_mode, dynamic_keep)
-
     def _start_analysis_with_options(self, keep_mode: int, dynamic_keep: bool):
         if not self.items:
             QMessageBox.warning(self, "警告", "请先选择有效的照片文件夹！")
             return
 
-        self.btn_analyze.setEnabled(False)
-        self.btn_dispatch.setEnabled(False)
+        self.last_keep_mode = keep_mode
+        self.last_dynamic_keep = dynamic_keep
+
         self.progress_bar.setVisible(True)
         self.progress_bar.setValue(0)
 
@@ -352,34 +357,67 @@ class MainWindow(QMainWindow):
     def _on_analysis_finished(self, items: List[ImageItem], groups: List[BurstGroup]):
         self.items = items
         self.groups = groups
-        self.btn_analyze.setEnabled(True)
-        self.btn_dispatch.setEnabled(True)
         self.progress_bar.setVisible(False)
 
-        # 切入状态 2: 连拍工作台
+        # 切换到状态 2: 连拍工作台
         self.stack.setCurrentIndex(2)
 
+        # 此时才激活并展现工具栏专属动作 (单向真理来源)
+        self._set_workstation_toolbar_visible(True)
+
+        # 同步保留策略下拉框选项
+        keep_idx = 0 if self.last_keep_mode == 1 and not self.last_dynamic_keep else (1 if self.last_keep_mode == 2 else 2)
+        self.cb_keep_toolbar.blockSignals(True)
+        self.cb_keep_toolbar.setCurrentIndex(keep_idx)
+        self.cb_keep_toolbar.blockSignals(False)
+
         # 刷新侧边组列表
-        self.group_list.clear()
+        self._refresh_group_list()
+
+        if groups:
+            self.group_list.setCurrentRow(0)
+
         total_selected = sum(1 for it in items if it.is_selected)
         total_raw = sum(1 for it in items if it.is_selected and it.raw_path)
+        self.status_bar.showMessage(
+            f"✅ 分析完毕！共 {len(items)} 张 | 识别出 {len(groups)} 组连拍 | 推荐精选 {total_selected} 张 (含 {total_raw} 组配对RAW)"
+        )
 
-        for idx, g in enumerate(groups, start=1):
+    def _refresh_group_list(self):
+        """刷新侧边栏连拍组列表项"""
+        self.group_list.clear()
+        for idx, g in enumerate(self.groups, start=1):
             sel_cnt = len(g.selected_items)
             item_text = f"组 {idx:02d} ({g.count}张)  ★ 已选 {sel_cnt}"
             lw_item = QListWidgetItem(item_text)
             self.group_list.addItem(lw_item)
 
-        if groups:
-            self.group_list.setCurrentRow(0)
+    def _on_keep_count_changed_in_workstation(self, idx: int):
+        """用户在工作台阶段动态修改每组保留策略"""
+        if not self.groups:
+            return
 
-        self.status_bar.showMessage(
-            f"✅ 分析完毕！共 {len(items)} 张 | 识别出 {len(groups)} 组连拍 | 推荐精选 {total_selected} 张 (含 {total_raw} 组配对RAW)"
+        keep_mode = 1 if idx == 0 else (2 if idx == 1 else 1)
+        dynamic_keep = (idx == 2)
+        self.last_keep_mode = keep_mode
+        self.last_dynamic_keep = dynamic_keep
+
+        ranker = PhotoRanker(
+            weights=self.learner.preference.weights,
+            default_keep_count=keep_mode,
+            dynamic_margin_ratio=0.03
         )
+        for g in self.groups:
+            ranker.rank_group(g, keep_count=keep_mode, dynamic_keep=dynamic_keep)
+
+        # 刷新视图与左侧列表
+        if self.active_group:
+            self.face_strip.load_group(self.active_group)
+            self.comp_view.load_group(self.active_group)
+        self._refresh_group_list()
 
     @Slot(str)
     def _on_analysis_error(self, err_msg: str):
-        self.btn_analyze.setEnabled(True)
         self.progress_bar.setVisible(False)
         QMessageBox.critical(self, "错误", err_msg)
         self.status_bar.showMessage(f"处理失败: {err_msg}")
