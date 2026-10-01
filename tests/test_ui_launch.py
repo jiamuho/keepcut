@@ -89,10 +89,10 @@ def test_photo_card_widget_back_view_layout(qapp, tmp_path):
 
 
 def test_scenario_filter_widget(qapp):
-    """测试场景过滤分段卡片组：常驻无滚动条截断，徽章与切换正常"""
+    """测试场景过滤水平分段胶囊：34px 紧凑一体化，徽章与切换正常"""
     from ui.widgets.scenario_filter import ScenarioFilterWidget
     widget = ScenarioFilterWidget()
-    assert widget.height() == 126
+    assert widget.height() == 34
     assert widget.card_all.isChecked() is True
 
     # 验证徽章刷新

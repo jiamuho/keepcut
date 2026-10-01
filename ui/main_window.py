@@ -314,16 +314,16 @@ class MainWindow(QMainWindow):
         sidebar_layout.setContentsMargins(8, 8, 8, 8)
         sidebar_layout.setSpacing(8)
 
-        filter_header = QLabel("<b>场景过滤</b>")
-        filter_header.setStyleSheet("color: #94a3b8; font-size: 11px;")
+        filter_header = QLabel("视图范围")
+        filter_header.setStyleSheet("color: #64748b; font-size: 11px; font-weight: bold; letter-spacing: 0.5px;")
         sidebar_layout.addWidget(filter_header)
 
         self.scenario_filter = ScenarioFilterWidget()
         self.scenario_filter.filter_changed.connect(self._on_filter_changed)
         sidebar_layout.addWidget(self.scenario_filter)
 
-        group_header = QLabel("<b>连拍动作组 (Bursts)</b>")
-        group_header.setStyleSheet("color: #94a3b8; font-size: 11px;")
+        group_header = QLabel("连拍动作组 (BURSTS)")
+        group_header.setStyleSheet("color: #64748b; font-size: 11px; font-weight: bold; letter-spacing: 0.5px; margin-top: 6px;")
         sidebar_layout.addWidget(group_header)
 
         self.group_list = QListWidget()

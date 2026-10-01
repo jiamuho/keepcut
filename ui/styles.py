@@ -75,31 +75,33 @@ QComboBox:hover, QSpinBox:hover {
     border-color: #10b981;
 }
 
-/* 连拍组列表 */
+/* 连拍组高密度专业数据列表 (行高压缩至 28px，大幅提升单屏信息密度) */
 QListWidget {
-    background-color: #1d1f24;
-    border-right: 1px solid #2a2d36;
-    border-top: none;
-    border-bottom: none;
-    border-left: none;
+    background-color: #14161b;
+    border: 1px solid #20242e;
+    border-radius: 6px;
     outline: none;
 }
 
 QListWidget::item {
-    padding: 10px 14px;
-    border-bottom: 1px solid #252830;
-    border-radius: 6px;
-    margin: 3px 6px;
+    padding: 5px 10px;
+    border-bottom: none;
+    border-radius: 4px;
+    margin: 1px 3px;
+    color: #94a3b8;
+    font-size: 12px;
 }
 
 QListWidget::item:hover {
-    background-color: #282b33;
+    background-color: #1f232b;
+    color: #e2e8f0;
 }
 
 QListWidget::item:selected {
-    background-color: #233a32;
+    background-color: #162a22;
     border: 1px solid #10b981;
     color: #ffffff;
+    font-weight: bold;
 }
 
 /* 进度条 */

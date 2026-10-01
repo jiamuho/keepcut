@@ -1,130 +1,124 @@
 """
-商业级场景过滤分段导航卡片组 (Scenario Filter Segment Widget)
-对标 Aftershoot / Lightroom 左侧过滤器：
-100% 完整常驻展开、自适应无滚动条截断，高对比红绿灰统计胶囊
+商业级水平分段胶囊视图过滤器 (Horizontal Segmented Capsule Filter)
+对标 Lightroom / macOS Pro App 顶部分类胶囊栏：
+34px 一体化水平胶囊条、冷调优雅配色、告别突兀大红块、极大释放垂直空间
 """
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QButtonGroup
+    QWidget, QHBoxLayout, QLabel, QPushButton, QButtonGroup, QFrame
 )
 
 
-class ScenarioFilterItem(QPushButton):
-    """单条场景过滤卡片按钮"""
-    def __init__(self, icon_str: str, title: str, badge_text: str, badge_type: str = "default", parent=None):
+class ScenarioCapsuleButton(QPushButton):
+    """单枚胶囊按钮"""
+    def __init__(self, icon_str: str, title: str, badge_type: str = "default", parent=None):
         super().__init__(parent)
         self.setCheckable(True)
-        self.setFixedHeight(38)
+        self.setFixedHeight(28)
         self.setCursor(Qt.PointingHandCursor)
+        self.badge_type = badge_type
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 0, 10, 0)
-        layout.setSpacing(8)
+        layout.setContentsMargins(4, 0, 4, 0)
+        layout.setSpacing(3)
+        layout.setAlignment(Qt.AlignCenter)
 
-        self.lbl_title = QLabel(f"{icon_str}  <b>{title}</b>")
-        self.lbl_title.setStyleSheet("background: transparent; color: #e2e8f0; font-size: 12px;")
+        prefix = f"{icon_str} " if icon_str else ""
+        self.lbl_title = QLabel(f"{prefix}{title}")
+        self.lbl_title.setStyleSheet("background: transparent; font-size: 11px;")
         layout.addWidget(self.lbl_title)
 
-        layout.addStretch()
-
-        self.badge = QLabel(badge_text)
-        self.badge_type = badge_type
-        self._apply_badge_style()
+        self.badge = QLabel("0")
+        self.badge.setStyleSheet("background: transparent; font-size: 11px;")
         layout.addWidget(self.badge)
 
-        self._apply_button_style(False)
+        self._apply_style(False)
 
     def set_badge_text(self, text: str):
         self.badge.setText(text)
 
-    def _apply_badge_style(self):
-        if self.badge_type == "success":  # 精选
-            self.badge.setStyleSheet("""
-                background-color: #14532d;
-                color: #4ade80;
-                font-weight: bold;
-                font-size: 11px;
-                padding: 2px 7px;
-                border-radius: 4px;
-            """)
-        elif self.badge_type == "danger":  # 淘汰废片
-            self.badge.setStyleSheet("""
-                background-color: #451a1a;
-                color: #f87171;
-                font-weight: bold;
-                font-size: 11px;
-                padding: 2px 7px;
-                border-radius: 4px;
-            """)
-        else:  # 全部
-            self.badge.setStyleSheet("""
-                background-color: #1e2430;
-                color: #94a3b8;
-                font-weight: 500;
-                font-size: 11px;
-                padding: 2px 7px;
-                border-radius: 4px;
-            """)
-
-    def _apply_button_style(self, checked: bool):
+    def _apply_style(self, checked: bool):
         if checked:
-            if self.badge_type == "success":
-                border_col = "#10b981"
-                bg_col = "#132b21"
-            elif self.badge_type == "danger":
-                border_col = "#ef4444"
-                bg_col = "#2a1618"
-            else:
-                border_col = "#38bdf8"
-                bg_col = "#1a2533"
+            if self.badge_type == "success":    # 精选
+                bg = "#122a20"
+                border = "#10b981"
+                txt_col = "#34d399"
+                badge_col = "#6ee7b7"
+            elif self.badge_type == "danger":   # 淘汰 (优雅冷玫瑰色，绝不突兀)
+                bg = "#241619"
+                border = "#881337"
+                txt_col = "#fca5a5"
+                badge_col = "#f87171"
+            else:                              # 全部
+                bg = "#182434"
+                border = "#0284c7"
+                txt_col = "#38bdf8"
+                badge_col = "#7dd3fc"
 
             self.setStyleSheet(f"""
                 QPushButton {{
-                    background-color: {bg_col};
-                    border: 1px solid {border_col};
-                    border-radius: 6px;
-                    text-align: left;
+                    background-color: {bg};
+                    border: 1px solid {border};
+                    border-radius: 4px;
                 }}
             """)
+            self.lbl_title.setStyleSheet(f"color: {txt_col}; font-weight: bold; font-size: 11px; background: transparent;")
+            self.badge.setStyleSheet(f"color: {badge_col}; font-weight: bold; font-size: 11px; background: transparent;")
         else:
             self.setStyleSheet("""
                 QPushButton {{
-                    background-color: #1a1d24;
-                    border: 1px solid #282c37;
-                    border-radius: 6px;
-                    text-align: left;
+                    background-color: transparent;
+                    border: none;
+                    border-radius: 4px;
                 }}
                 QPushButton:hover {{
-                    background-color: #232731;
-                    border-color: #3b4252;
+                    background-color: #1e222b;
                 }}
             """)
+            self.lbl_title.setStyleSheet("color: #8492a6; font-size: 11px; background: transparent;")
+            self.badge.setStyleSheet("color: #64748b; font-size: 11px; background: transparent;")
 
     def setChecked(self, checked: bool):
         super().setChecked(checked)
-        self._apply_button_style(checked)
+        self._apply_style(checked)
 
 
 class ScenarioFilterWidget(QWidget):
-    """场景过滤聚合组件 (常驻展开，3个卡片绝对可见，0滚动条)"""
+    """水平三段式胶囊过滤栏 (34px 一体化嵌入)"""
     filter_changed = Signal(int)  # 0: 全部, 1: 精选, 2: 淘汰
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setFixedHeight(34)
         self._init_ui()
 
     def _init_ui(self):
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
+        main_layout = QHBoxLayout(self)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
+
+        # 外层胶囊轨道容器
+        self.track_frame = QFrame(self)
+        self.track_frame.setFixedHeight(34)
+        self.track_frame.setStyleSheet("""
+            QFrame {
+                background-color: #13151a;
+                border: 1px solid #232732;
+                border-radius: 6px;
+            }
+        """)
+
+        track_layout = QHBoxLayout(self.track_frame)
+        track_layout.setContentsMargins(2, 2, 2, 2)
+        track_layout.setSpacing(2)
 
         self.btn_group = QButtonGroup(self)
         self.btn_group.setExclusive(True)
 
-        self.card_all = ScenarioFilterItem("🖼️", "全部连拍组", "0 组", "default", self)
-        self.card_selected = ScenarioFilterItem("★", "推荐精选", "0 张", "success", self)
-        self.card_vetoed = ScenarioFilterItem("❌", "淘汰废片", "0 张", "danger", self)
+        self.card_all = ScenarioCapsuleButton("", "全部", "default", self)
+        self.card_selected = ScenarioCapsuleButton("★", "精选", "success", self)
+        self.card_vetoed = ScenarioCapsuleButton("❌", "淘汰", "danger", self)
 
         self.btn_group.addButton(self.card_all, 0)
         self.btn_group.addButton(self.card_selected, 1)
@@ -132,17 +126,18 @@ class ScenarioFilterWidget(QWidget):
 
         self.btn_group.idClicked.connect(self._on_button_clicked)
 
-        layout.addWidget(self.card_all)
-        layout.addWidget(self.card_selected)
-        layout.addWidget(self.card_vetoed)
+        track_layout.addWidget(self.card_all)
+        track_layout.addWidget(self.card_selected)
+        track_layout.addWidget(self.card_vetoed)
+
+        main_layout.addWidget(self.track_frame)
 
         self.card_all.setChecked(True)
-        self.setFixedHeight(126)  # 38*3 + 6*2 = 126px
 
     def _on_button_clicked(self, btn_id: int):
-        self.card_all._apply_button_style(btn_id == 0)
-        self.card_selected._apply_button_style(btn_id == 1)
-        self.card_vetoed._apply_button_style(btn_id == 2)
+        self.card_all._apply_style(btn_id == 0)
+        self.card_selected._apply_style(btn_id == 1)
+        self.card_vetoed._apply_style(btn_id == 2)
         self.filter_changed.emit(btn_id)
 
     def set_current_row(self, row: int):
