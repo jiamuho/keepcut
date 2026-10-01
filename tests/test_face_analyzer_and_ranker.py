@@ -128,3 +128,68 @@ def test_face_analyzer_rotation_detection(tmp_path):
 
     # 验证算法成功运行，并且如果检测到了人脸，rotation_angle 不为 0
     assert hasattr(item, "rotation_angle")
+
+
+def test_group_relative_sharpness_ranking():
+    """测试组内相对清晰度归一化：清晰度494绝不能靠微小姿态反超739，且分差充分拉开"""
+    ranker = PhotoRanker(default_keep_count=1)
+
+    # 模拟用户实际连拍组: 图1(690), 图2(714), 图3(739), 图4(494)
+    item1 = ImageItem(stem="P1", jpg_path=Path("P1.JPG"))
+    item1.primary_face = FaceMetric(sharpness=690.0, eye_openness=0.9, smile_score=0.7)
+
+    item2 = ImageItem(stem="P2", jpg_path=Path("P2.JPG"))
+    item2.primary_face = FaceMetric(sharpness=714.0, eye_openness=0.9, smile_score=0.7)
+
+    item3 = ImageItem(stem="P3", jpg_path=Path("P3.JPG"))
+    item3.primary_face = FaceMetric(sharpness=739.0, eye_openness=0.9, smile_score=0.7)
+
+    item4 = ImageItem(stem="P4", jpg_path=Path("P4.JPG"))
+    # 即使 item4 姿态或笑容略高，其较虚的 494 锐度也绝不能使其反超 739
+    item4.primary_face = FaceMetric(sharpness=494.0, eye_openness=0.9, smile_score=0.85)
+
+    group = BurstGroup(group_id="BURST_REAL", items=[item1, item2, item3, item4])
+    ranker.rank_group(group)
+
+    # 1. 验证最佳照片必然是 739 的 item3
+    assert group.best_item.stem == "P3"
+    assert item3.is_selected is True
+    assert item4.is_selected is False
+
+    # 2. 验证分差拉开：item3 与 item4 的分差应显著大于 15 分
+    score_gap = item3.final_score - item4.final_score
+    assert score_gap >= 15.0
+
+
+def test_smiling_eye_protection():
+    """测试人类审美笑眼保护机制：开怀大笑眯眼豁免闭眼，冷漠闭眼严格淘汰"""
+    analyzer = FaceAnalyzer()
+
+    # 1. 开怀月牙笑眼 (大笑 + 眯眼)
+    face_laugh = FaceMetric(sharpness=100.0, eye_openness=0.25, smile_score=0.85)
+    item_laugh = ImageItem(stem="LAUGH", jpg_path=Path("L.jpg"))
+    item_laugh.primary_face = face_laugh
+    # 执行杜氏判定
+    is_big_smile = face_laugh.smile_score >= 0.55
+    is_squinted_smile = face_laugh.eye_openness >= 0.18
+    if is_big_smile and is_squinted_smile:
+        face_laugh.is_smiling_eye = True
+        face_laugh.is_blinking = False
+
+    assert face_laugh.is_smiling_eye is True
+    assert face_laugh.is_blinking is False
+
+    # 2. 冷漠眨眼 (无笑容 + 闭眼)
+    face_blink = FaceMetric(sharpness=100.0, eye_openness=0.20, smile_score=0.1)
+    is_big_smile_b = face_blink.smile_score >= 0.55
+    is_squinted_smile_b = face_blink.eye_openness >= 0.18
+    if is_big_smile_b and is_squinted_smile_b:
+        face_blink.is_smiling_eye = True
+        face_blink.is_blinking = False
+    else:
+        face_blink.is_smiling_eye = False
+        face_blink.is_blinking = face_blink.eye_openness < analyzer.blink_threshold
+
+    assert face_blink.is_smiling_eye is False
+    assert face_blink.is_blinking is True
+

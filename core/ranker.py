@@ -32,10 +32,11 @@ class PhotoRanker:
         self.default_keep_count = default_keep_count
         self.dynamic_margin_ratio = dynamic_margin_ratio
 
-    def evaluate_item_score(self, item: ImageItem) -> float:
+    def evaluate_item_score(self, item: ImageItem, max_group_sharpness: Optional[float] = None) -> float:
         """
         计算单张照片的综合品质得分 (0.0 ~ 100.0)。
         若触发硬指标否决 (闭眼/脱焦)，最终得分归零。
+        采用组内相对最大清晰度归一化 (S / S_max)^2，彻底拉开分差，杜绝微虚反超。
         """
         if item.is_vetoed:
             item.final_score = 0.0
@@ -43,19 +44,25 @@ class PhotoRanker:
 
         face = item.primary_face
         if face is None:
-            # 无人脸兜底基础分 (按文件大小和全图锐度给一个中等分)
             item.final_score = 30.0
             return 30.0
 
-        # 1. 清晰度得分 (映射到 0~100)
-        # 通常眼部拉普拉斯方差 50 为基准，150 以上为极锐利
-        sharpness_score = min(100.0, (face.sharpness / 120.0) * 100.0)
+        # 1. 组内相对清晰度得分 (以当前连拍组最高锐度为锚点 100 分，非线性平方加速衰减)
+        max_s = max(max_group_sharpness or 120.0, 1.0)
+        rel_sharpness = min(1.0, face.sharpness / max_s)
+        sharpness_score = float(100.0 * (rel_sharpness ** 2))
 
-        # 2. 睁眼度得分 (0~100)
-        eye_score = min(100.0, face.eye_openness * 100.0)
+        # 2. 睁眼度得分 (支持月牙笑眼审美保护)
+        if face.is_smiling_eye:
+            eye_score = min(100.0, max(85.0, face.eye_openness * 100.0 + 20.0))
+        else:
+            eye_score = min(100.0, face.eye_openness * 100.0)
 
-        # 3. 表情分 (0~100)
-        smile_score = min(100.0, face.smile_score * 100.0)
+        # 3. 表情与神态分
+        if face.is_smiling_eye:
+            smile_score = min(100.0, max(88.0, face.smile_score * 100.0 + 10.0))
+        else:
+            smile_score = min(100.0, face.smile_score * 100.0)
 
         # 4. 姿态角得分 (正脸或微侧脸 10~25度 得高分，极端侧脸或俯仰扣分)
         abs_yaw = abs(face.yaw)
@@ -68,17 +75,17 @@ class PhotoRanker:
         # 5. 全局美学分 (预留接口，默认 75.0，接入 LAION 模型后更新)
         aesthetic_score = item.aesthetic_score if item.aesthetic_score > 0 else 75.0
 
-        # 加权求和
+        # 加权求和 (提高清晰度权重至 40%，确保焦点最锐者统治组内)
         w = self.weights
         total_score = (
-            w.get("sharpness", 0.35) * sharpness_score +
+            w.get("sharpness", 0.40) * sharpness_score +
             w.get("eye_openness", 0.25) * eye_score +
             w.get("smile", 0.20) * smile_score +
             w.get("pose", 0.10) * pose_score +
-            w.get("aesthetic", 0.10) * aesthetic_score
+            w.get("aesthetic", 0.05) * aesthetic_score
         )
 
-        item.final_score = round(float(total_score), 2)
+        item.final_score = round(float(total_score), 1)
         return item.final_score
 
     def rank_group(
@@ -93,9 +100,17 @@ class PhotoRanker:
         if not group.items:
             return group
 
-        # 1. 计算所有照片得分
+        # 1. 寻找组内未被一票否决的人脸最大清晰度作为组内 100 分基准锚点
+        valid_sharpness = [
+            it.primary_face.sharpness
+            for it in group.items
+            if it.primary_face and not it.is_vetoed
+        ]
+        max_sharpness = max(valid_sharpness) if valid_sharpness else 120.0
+
+        # 2. 计算所有照片得分 (传入组内相对基准)
         for it in group.items:
-            self.evaluate_item_score(it)
+            self.evaluate_item_score(it, max_group_sharpness=max_sharpness)
 
         # 2. 按综合得分从高到低排序
         sorted_items = sorted(group.items, key=lambda x: x.final_score, reverse=True)

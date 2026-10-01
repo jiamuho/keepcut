@@ -30,6 +30,7 @@ class FaceMetric:
     confidence: float = 0.0
     eye_openness: float = 1.0  # 0.0 ~ 1.0, 越接近 1 眼睛睁得越开
     is_blinking: bool = False  # 是否判定为闭眼/半闭眼
+    is_smiling_eye: bool = False  # 是否为灵动月牙笑眼 (杜氏微笑豁免闭眼淘汰)
     sharpness: float = 0.0  # 瞳孔/睫毛核心区拉普拉斯高频梯度
     is_defocused: bool = False  # 是否判定为失焦/脱焦
     smile_score: float = 0.0  # 表情得分 (0.0 ~ 1.0)

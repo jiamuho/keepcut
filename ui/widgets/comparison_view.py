@@ -155,11 +155,17 @@ class PhotoCardWidget(QFrame):
             self.face_img_label.setText("未检出主体人脸")
 
         sharp_col = "#34d399" if face.sharpness >= 25 else "#f87171"
-        eye_col = "#38bdf8" if face.eye_openness >= 0.35 else "#f87171"
+        if face.is_smiling_eye:
+            eye_str = "<font color='#34d399'>😊 灵动笑眼</font>"
+        elif face.eye_openness >= 0.35:
+            eye_str = f"<font color='#38bdf8'>睁眼 {face.eye_openness * 100:.0f}%</font>"
+        else:
+            eye_str = f"<font color='#f87171'>闭眼 {face.eye_openness * 100:.0f}%</font>"
+
         self.face_metric_label.setText(
             f"<font color='{sharp_col}'>锐度 {face.sharpness:.0f}</font> · "
-            f"<font color='{eye_col}'>睁眼 {face.eye_openness * 100:.0f}%</font> · "
-            f"<font color='#f1f5f9'><b>总分 {self.item.quality_score:.1f}</b></font>"
+            f"{eye_str} · "
+            f"<font color='#f1f5f9'><b>总分 {self.item.final_score:.1f}</b></font>"
         )
 
     def _load_full_image(self):

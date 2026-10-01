@@ -158,10 +158,10 @@ class FaceAnalyzer:
         # 3. 提取主体人脸详细指标 (在已纠正为直立的高清图上裁剪以准确评估眼部焦点)
         self._evaluate_face_details(img, primary)
 
-        # 4. 双层漏斗硬门槛检票
-        if primary.is_blinking:
+        # 4. 双层漏斗硬门槛检票 (闭眼但拥有开怀月牙笑眼时予以审美豁免)
+        if primary.is_blinking and not primary.is_smiling_eye:
             item.is_vetoed = True
-            item.veto_reason = "闭眼或半闭眼"
+            item.veto_reason = "闭眼或眨眼中途"
         elif primary.is_defocused:
             item.is_vetoed = True
             item.veto_reason = "眼部焦点脱焦模糊"
@@ -217,20 +217,13 @@ class FaceAnalyzer:
             return
 
         # 1. 眼睛区域裁剪与清晰度/开合度计算
-        eye_box_w = int(interocular * 0.40)
-        eye_box_h = int(interocular * 0.30)
+        r_sharpness, r_open = self._eval_single_eye(orig_img, r_eye, interocular, w, h)
+        l_sharpness, l_open = self._eval_single_eye(orig_img, l_eye, interocular, w, h)
 
-        r_sharpness, r_open = self._eval_single_eye(orig_img, r_eye, eye_box_w, eye_box_h, w, h)
-        l_sharpness, l_open = self._eval_single_eye(orig_img, l_eye, eye_box_w, eye_box_h, w, h)
-
-        # 眼部清晰度取较清晰的一只眼 (考虑侧脸光圈景深)，或平均值
+        # 眼部清晰度取较清晰的一只眼 (考虑侧脸光圈景深)
         face.sharpness = max(r_sharpness, l_sharpness)
         # 睁眼度必须两只眼都达标 (合体取最小值)
         face.eye_openness = min(r_open, l_open)
-
-        # 闭眼与脱焦硬指标判定
-        face.is_blinking = face.eye_openness < self.blink_threshold
-        face.is_defocused = face.sharpness < self.sharpness_threshold
 
         # 2. 头部姿态估计 (Yaw, Pitch, Roll)
         yaw, pitch, roll = self._estimate_head_pose(landmarks, w, h)
@@ -247,49 +240,88 @@ class FaceAnalyzer:
         mouth_lift = (nose[1] - mouth_center_y) / max(interocular, 1e-4)
         
         # 归一化笑容打分 (0.0 ~ 1.0)
-        raw_smile = (mouth_ratio - 0.70) * 2.0 + (mouth_lift + 0.6) * 1.5
+        raw_smile = (mouth_ratio - 0.65) * 2.2 + (mouth_lift + 0.6) * 1.5
         face.smile_score = float(np.clip(raw_smile, 0.0, 1.0))
+
+        # 4. 杜氏微笑 (Duchenne Smile) 月牙笑眼保护机制
+        # 摄影人类审美核心：开怀大笑时眼睛眯成弯月，绝不能判定为失误闭眼！
+        is_big_smile = face.smile_score >= 0.55
+        is_squinted_smile = face.eye_openness >= 0.18
+
+        if is_big_smile and is_squinted_smile:
+            face.is_smiling_eye = True
+            face.is_blinking = False
+        else:
+            face.is_smiling_eye = False
+            face.is_blinking = face.eye_openness < self.blink_threshold
+
+        face.is_defocused = face.sharpness < self.sharpness_threshold
 
     def _eval_single_eye(
         self,
         img: np.ndarray,
         center: np.ndarray,
-        box_w: int,
-        box_h: int,
+        interocular: float,
         max_w: int,
         max_h: int
     ) -> Tuple[float, float]:
-        """计算单只眼睛的锐度与开闭度"""
+        """计算单只眼睛的锐度与开闭度 (融合巩膜波谷凹陷与瞳孔宽高比)"""
         cx, cy = int(center[0]), int(center[1])
-        x1 = max(0, cx - box_w // 2)
-        y1 = max(0, cy - box_h // 2)
-        x2 = min(max_w, cx + box_w // 2)
-        y2 = min(max_h, cy + box_h // 2)
+        bw = int(max(interocular * 0.22, 16))
+        bh = int(max(interocular * 0.16, 12))
+        x1 = max(0, cx - bw)
+        y1 = max(0, cy - bh)
+        x2 = min(max_w, cx + bw)
+        y2 = min(max_h, cy + bh)
 
         if x2 <= x1 or y2 <= y1:
-            return 0.0, 1.0
+            return 0.0, 0.5
 
         patch = img[y1:y2, x1:x2]
         gray_patch = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
+        ph, pw = gray_patch.shape
+        if ph < 6 or pw < 6:
+            return 0.0, 0.5
 
         # 1. 锐度：眼部拉普拉斯方差
         sharpness = float(cv2.Laplacian(gray_patch, cv2.CV_64F).var())
 
-        # 2. 开合度：利用眼睛水平边缘与瞳孔暗区对比度
-        # 睁眼时眼裂产生显著的垂直灰度梯度 (黑眼球与白巩膜、眼睑明暗跳变)
-        sobel_y = cv2.Sobel(gray_patch, cv2.CV_64F, 0, 1, ksize=3)
-        vert_energy = float(np.mean(np.abs(sobel_y)))
+        # 2. 巩膜-虹膜-巩膜 (Sclera-Iris-Sclera) 凹陷对比度 (白-黑-白特征)
+        mid_strip = gray_patch[int(ph * 0.25) : int(ph * 0.75), :]
+        if mid_strip.size > 0:
+            col_means = np.mean(mid_strip, axis=0)
+            c_center = len(col_means) // 2
+            delta_x = max(2, int(pw * 0.15))
+            iris_min = float(np.min(col_means[max(0, c_center - delta_x) : min(pw, c_center + delta_x + 1)]))
+            left_max = float(np.max(col_means[:max(1, c_center - delta_x)]))
+            right_max = float(np.max(col_means[min(pw - 1, c_center + delta_x):]))
+            sclera_depth = min(left_max - iris_min, right_max - iris_min)
+        else:
+            sclera_depth = 10.0
 
-        # 中心黑眼珠暗度与边缘皮肤对比
-        ph, pw = gray_patch.shape
-        center_region = gray_patch[ph // 4 : 3 * ph // 4, pw // 4 : 3 * pw // 4]
-        min_center = float(np.percentile(center_region, 10))
-        border_brightness = float(np.percentile(gray_patch, 90))
-        contrast = max(0.0, (border_brightness - min_center) / (border_brightness + 1e-4))
+        # 3. 暗部瞳孔连通域纵横比 (睁眼接近圆形/椭圆，闭眼为扁平细线)
+        t = np.percentile(gray_patch, 25)
+        dark_mask = (gray_patch < t).astype(np.uint8)
+        kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))
+        dark_mask = cv2.morphologyEx(dark_mask, cv2.MORPH_CLOSE, kernel)
+        contours, _ = cv2.findContours(dark_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        max_h, max_w = 0, 0
+        for c in contours:
+            bx, by, cw, ch = cv2.boundingRect(c)
+            if cw * ch > max_w * max_h:
+                max_w, max_h = cw, ch
+        aspect = max_h / (max_w + 1e-5)
+
+        # 4. 垂直梯度跳变能量
+        gy = float(np.mean(np.abs(cv2.Sobel(gray_patch, cv2.CV_64F, 0, 1, ksize=3))))
 
         # 综合量化睁眼度 (0.0 ~ 1.0)
-        open_metric = np.clip((vert_energy * 0.05 + contrast * 0.8), 0.0, 1.0)
-        return sharpness, float(open_metric)
+        sclera_score = np.clip((sclera_depth - 6.0) / 12.0, 0.0, 1.0)
+        aspect_score = np.clip((aspect - 0.28) / 0.18, 0.0, 1.0)
+        grad_score = np.clip((gy - 12.0) / 14.0, 0.0, 1.0)
+
+        open_metric = sclera_score * 0.45 + aspect_score * 0.40 + grad_score * 0.15
+        return sharpness, float(np.clip(open_metric, 0.0, 1.0))
 
     def _estimate_head_pose(self, landmarks: np.ndarray, img_w: int, img_h: int) -> Tuple[float, float, float]:
         """使用 5 点 PnP 算法估计头部旋转姿态角 (Yaw, Pitch, Roll)"""
