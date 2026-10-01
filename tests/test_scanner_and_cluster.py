@@ -9,7 +9,7 @@ from pathlib import Path
 from PIL import Image
 import pytest
 
-from core.data_models import ImageItem
+from core.data_models import ImageItem, FaceMetric
 from core.file_scanner import FileScanner
 from core.burst_cluster import BurstCluster
 from core.exif_parser import ExifParser
@@ -143,3 +143,76 @@ def test_burst_cluster_chaining_prevention():
         # 每组时长均不超过 3.0 秒
         span = (g.items[-1].exif.capture_time - g.items[0].exif.capture_time).total_seconds()
         assert span <= 3.0
+
+
+def test_burst_cluster_presets_and_tolerance():
+    """测试不同聚合档位 (保守、标准、激进) 对时间差与相似度的判定"""
+    base_time = datetime(2026, 10, 1, 15, 0, 0)
+    it1 = ImageItem(stem="P1", jpg_path=Path("P1.jpg"))
+    it1.exif.capture_time = base_time
+    it1.dhash = hex(100)
+
+    it2 = ImageItem(stem="P2", jpg_path=Path("P2.jpg"))
+    it2.exif.capture_time = base_time + timedelta(seconds=3.5)  # 间隔 3.5 秒
+    it2.dhash = hex(104)  # 汉明距离很小
+
+    # 保守模式阈值为 2.5s，3.5s 应拆分为 2 组
+    cluster_cons = BurstCluster(mode="conservative")
+    groups_cons = cluster_cons.cluster([it1, it2])
+    assert len(groups_cons) == 2
+
+    # 标准模式阈值为 5.0s，3.5s 应平滑合并为 1 组
+    cluster_std = BurstCluster(mode="standard")
+    groups_std = cluster_std.cluster([it1, it2])
+    assert len(groups_std) == 1
+    assert groups_std[0].count == 2
+
+
+def test_burst_cluster_hard_invariants():
+    """测试三层审美硬门禁：视角锁、景别锁、动作姿态锁"""
+    base_time = datetime(2026, 10, 1, 15, 0, 0)
+
+    # 1. 视角锁测试：正面 vs 背影绝对互斥
+    it_front = ImageItem(stem="front", jpg_path=Path("front.jpg"))
+    it_front.exif.capture_time = base_time
+    it_front.dhash = hex(0)
+    it_front.primary_face = FaceMetric(bbox=[100, 100, 200, 200], confidence=0.9, yaw=0.0)
+    it_front.is_back_view = False
+
+    it_back = ImageItem(stem="back", jpg_path=Path("back.jpg"))
+    it_back.exif.capture_time = base_time + timedelta(seconds=0.5)
+    it_back.dhash = hex(0)
+    it_back.is_back_view = True
+
+    cluster = BurstCluster(mode="aggressive")  # 哪怕是最激进模式
+    groups = cluster.cluster([it_front, it_back])
+    assert len(groups) == 2, "正面人像与背影不可合并"
+
+    # 2. 景别锁测试：大头特写 vs 全身远景绝对互斥
+    it_closeup = ImageItem(stem="closeup", jpg_path=Path("closeup.jpg"))
+    it_closeup.exif.capture_time = base_time
+    it_closeup.dhash = hex(0)
+    it_closeup.primary_face = FaceMetric(bbox=[100, 100, 600, 600], yaw=0.0)  # 人脸很大 (500x500 = 250000)
+
+    it_wide = ImageItem(stem="wide", jpg_path=Path("wide.jpg"))
+    it_wide.exif.capture_time = base_time + timedelta(seconds=0.5)
+    it_wide.dhash = hex(0)
+    it_wide.primary_face = FaceMetric(bbox=[100, 100, 150, 150], yaw=0.0)  # 人脸很小 (50x50 = 2500, 面积相差 100 倍)
+
+    groups_scale = cluster.cluster([it_closeup, it_wide])
+    assert len(groups_scale) == 2, "特写与全身照不可合并"
+
+    # 3. 动作姿态锁测试：模特大幅度转头换动作绝对互斥
+    it_pose1 = ImageItem(stem="pose1", jpg_path=Path("pose1.jpg"))
+    it_pose1.exif.capture_time = base_time
+    it_pose1.dhash = hex(0)
+    it_pose1.primary_face = FaceMetric(bbox=[100, 100, 200, 200], yaw=-45.0)  # 侧脸回眸
+
+    it_pose2 = ImageItem(stem="pose2", jpg_path=Path("pose2.jpg"))
+    it_pose2.exif.capture_time = base_time + timedelta(seconds=0.5)
+    it_pose2.dhash = hex(0)
+    it_pose2.primary_face = FaceMetric(bbox=[100, 100, 200, 200], yaw=+45.0)  # 反向侧脸 (Yaw 差 90 度)
+
+    groups_pose = cluster.cluster([it_pose1, it_pose2])
+    assert len(groups_pose) == 2, "大幅度转头换动作不可合并"
+

@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from utils.image_io import ImageIO
+from ui.widgets.cluster_switcher import ClusterToleranceWidget
 
 
 class AlbumCoverStackWidget(QWidget):
@@ -193,7 +194,7 @@ class PolicyOptionCard(QFrame):
 class ProjectSetupWidget(QWidget):
     """商业级相册导入与启动配置统一工作面板"""
     browse_clicked = Signal()
-    start_analysis_clicked = Signal(int, bool)  # keep_mode, dynamic_keep
+    start_analysis_clicked = Signal(int, bool, str)  # keep_mode, dynamic_keep, cluster_mode
     change_folder_clicked = Signal()
 
     def __init__(self, parent=None):
@@ -203,6 +204,7 @@ class ProjectSetupWidget(QWidget):
         self.total_raw = 0
         self.raw_exts_str = ""
         self.selected_policy_index = 0  # 默认 0 = Top 1
+        self.selected_cluster_mode = "standard"  # 默认连拍聚合度: 标准平衡
         self._init_ui()
 
     def _init_ui(self):
@@ -456,6 +458,18 @@ class ProjectSetupWidget(QWidget):
         # 默认选中第 0 项
         self._on_policy_card_clicked(0)
 
+        # 4.2 连拍聚合程度 (相似度容差调节)
+        cluster_row = QHBoxLayout()
+        cluster_header = QLabel("连拍聚合度 (容差):")
+        cluster_header.setStyleSheet("color: #cbd5e1; font-weight: bold; font-size: 13px; border: none; background: transparent;")
+        cluster_row.addWidget(cluster_header)
+        cluster_row.addStretch()
+
+        self.cluster_switcher = ClusterToleranceWidget(default_mode="standard", parent=self)
+        self.cluster_switcher.tolerance_changed.connect(self._on_cluster_tolerance_changed)
+        cluster_row.addWidget(self.cluster_switcher)
+        card_layout.addLayout(cluster_row)
+
         # 5. 进度条 (默认隐藏)
         self.progress_container = QWidget()
         self.progress_container.setStyleSheet("border: none; background: transparent;")
@@ -571,6 +585,10 @@ class ProjectSetupWidget(QWidget):
         else:
             self.btn_start.setText(f"⚡ 开始智能选片 ({self.total_jpg} 张)")
 
+    def _on_cluster_tolerance_changed(self, mode: str):
+        """用户切换连拍聚合度"""
+        self.selected_cluster_mode = mode
+
     def _on_start_clicked(self):
         if self.selected_policy_index == 0:
             keep_mode = 1
@@ -582,7 +600,7 @@ class ProjectSetupWidget(QWidget):
             keep_mode = 1
             dynamic_keep = True
 
-        self.start_analysis_clicked.emit(keep_mode, dynamic_keep)
+        self.start_analysis_clicked.emit(keep_mode, dynamic_keep, self.selected_cluster_mode)
 
 
 # 保留别名兼容老代码

@@ -143,3 +143,52 @@ def test_in_place_toggle_and_pagination(qapp, tmp_path):
     comp_view._on_next_page()
     assert len(comp_view.cards) == 5
     assert comp_view.cards[0].item.stem == "P_10"
+
+
+def test_cluster_tolerance_switcher_and_dynamic_reclustering(qapp, tmp_path):
+    """测试连拍聚合度 (容差) 胶囊切换及主窗口零延迟动态重聚类"""
+    from ui.widgets.cluster_switcher import ClusterToleranceWidget
+    from datetime import datetime, timedelta
+
+    # 1. 独立控件测试
+    switcher = ClusterToleranceWidget(default_mode="standard")
+    assert switcher.current_mode == "standard"
+    assert switcher.btn_std.isChecked() is True
+
+    modes = []
+    switcher.tolerance_changed.connect(lambda m: modes.append(m))
+    switcher.btn_agg.click()
+    assert switcher.current_mode == "aggressive"
+    assert modes == ["aggressive"]
+
+    # 2. 主窗口动态重聚类测试
+    window = MainWindow()
+    assert hasattr(window, "cluster_switcher")
+    assert window.cluster_mode == "standard"
+
+    # 构造模拟连拍图片 (创建真实 10x10 纯色小图避免空文件警告)
+    from PIL import Image
+    import numpy as np
+
+    base_time = datetime(2026, 10, 1, 15, 0, 0)
+    items = []
+    for i in range(4):
+        p = tmp_path / f"TEST_{i}.jpg"
+        Image.fromarray(np.zeros((10, 10, 3), dtype=np.uint8)).save(p)
+        it = ImageItem(stem=f"TEST_{i}", jpg_path=p)
+        it.exif.capture_time = base_time + timedelta(seconds=i * 4.0)  # 每次相隔 4 秒
+        it.dhash = hex(10)
+        items.append(it)
+
+    window.items = items
+    # 模拟在审查模式下动态切换聚合度
+    window._on_cluster_mode_changed("conservative")
+    # 保守模式最大宽容时间为 2.5s * 1.3 = 3.25s，间隔 4s 必被拆分为 4 组
+    assert len(window.groups) == 4
+    assert window.badge_all.text() == "全部: 4"
+
+    # 动态切换为标准模式 (阈值 5.0s)，4s 间隔无缝重组为 1 组
+    window._on_cluster_mode_changed("standard")
+    assert len(window.groups) == 1
+    assert window.groups[0].count == 4
+

@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 from core.data_models import ImageItem, BurstGroup
 from core.file_scanner import FileScanner
 from core.exif_parser import ExifParser
-from core.burst_cluster import BurstCluster
+from core.burst_cluster import BurstCluster, CLUSTER_PRESETS
 from core.face_analyzer import FaceAnalyzer
 from core.ranker import PhotoRanker
 from core.dispatcher import PhotoDispatcher, DispatchMode
@@ -32,6 +32,7 @@ from ui.widgets.dashboard import ProjectSetupWidget
 from ui.widgets.comparison_view import GroupComparisonWidget
 from ui.widgets.scenario_filter import ScenarioFilterWidget
 from ui.widgets.face_strip import FaceStripWidget
+from ui.widgets.cluster_switcher import ClusterToleranceWidget
 from ui.styles import DARK_THEME_QSS
 from utils.image_io import ImageIO
 
@@ -61,12 +62,13 @@ class AnalysisWorker(QThread):
     finished_analysis = Signal(list, list)  # items, groups
     error = Signal(str)
 
-    def __init__(self, items: List[ImageItem], keep_mode: int, dynamic_keep: bool, weights=None):
+    def __init__(self, items: List[ImageItem], keep_mode: int, dynamic_keep: bool, weights=None, cluster_mode: str = "standard"):
         super().__init__()
         self.items = items
         self.keep_mode = keep_mode
         self.dynamic_keep = dynamic_keep
         self.weights = weights
+        self.cluster_mode = cluster_mode
 
     def run(self):
         try:
@@ -75,34 +77,35 @@ class AnalysisWorker(QThread):
                 self.error.emit("待分析照片列表为空！")
                 return
 
-            # 阶段 1: 解析拍摄时间戳 (10% ~ 25%)
+            # 阶段 1: 解析拍摄时间戳 (10% ~ 20%)
             self.progress.emit(10, total, f"正在索引拍摄时间戳与元数据 ({total} 张)...")
             for idx, it in enumerate(self.items, start=1):
                 it.exif = ExifParser.parse(it.jpg_path)
                 if idx % 20 == 0 or idx == total:
-                    pct = 10 + int((idx / total) * 15)
+                    pct = 10 + int((idx / total) * 10)
                     self.progress.emit(pct, total, f"解析元数据 ({idx}/{total}): {it.stem}")
 
-            # 阶段 2: 连拍与相似度聚类 (25% ~ 30%)
-            self.progress.emit(25, total, "正在按时间窗口与感知哈希进行连拍分组...")
-            cluster = BurstCluster()
-            groups = cluster.cluster(self.items)
-            self.progress.emit(30, total, f"已切分为 {len(groups)} 组连拍，准备开始 AI 人脸质检...")
-
-            # 阶段 3: AI 深度人脸质检与四向自适应直立化 (30% ~ 90%)
+            # 阶段 2: AI 深度人脸质检与四向自适应直立化 (20% ~ 75%)
             analyzer = FaceAnalyzer()
             t_start = time.perf_counter()
             for idx, it in enumerate(self.items, start=1):
                 analyzer.analyze_image(it)
-                pct = 30 + int((idx / total) * 60)
+                pct = 20 + int((idx / total) * 55)
                 elapsed = time.perf_counter() - t_start
                 avg_time = elapsed / idx
                 rem_sec = int((total - idx) * avg_time)
                 time_str = f"剩余约 {rem_sec} 秒" if rem_sec < 60 else f"剩余约 {rem_sec // 60} 分 {rem_sec % 60} 秒"
                 self.progress.emit(pct, total, f"AI 人脸质检中 [{it.stem}] ({idx}/{total}) · {time_str}")
 
-            # 阶段 4: 双层漏斗排序决策 (90% ~ 100%)
-            self.progress.emit(92, total, "正在执行双层漏斗打分与选优决策...")
+            # 阶段 3: 多维语义连拍聚类 (结合三层审美硬门禁与容差档位) (75% ~ 85%)
+            preset_name = CLUSTER_PRESETS.get(self.cluster_mode, {}).get("name", self.cluster_mode)
+            self.progress.emit(75, total, f"正在按【{preset_name}】模式与审美硬门禁进行多维连拍聚类...")
+            cluster = BurstCluster(mode=self.cluster_mode)
+            groups = cluster.cluster(self.items)
+            self.progress.emit(85, total, f"已智能收敛为 {len(groups)} 组连拍，准备双层漏斗选优...")
+
+            # 阶段 4: 双层漏斗排序决策 (85% ~ 100%)
+            self.progress.emit(88, total, "正在执行双层漏斗打分与选优决策...")
             ranker = PhotoRanker(
                 weights=self.weights,
                 default_keep_count=self.keep_mode,
@@ -111,7 +114,7 @@ class AnalysisWorker(QThread):
             for g in groups:
                 ranker.rank_group(g, keep_count=self.keep_mode, dynamic_keep=self.dynamic_keep)
 
-            self.progress.emit(100, total, f"分析完成！共识别 {len(groups)} 组连拍")
+            self.progress.emit(100, total, f"分析完成！共精炼为 {len(groups)} 组连拍")
             self.finished_analysis.emit(self.items, groups)
 
         except Exception as e:
@@ -187,6 +190,9 @@ class MainWindow(QMainWindow):
         self.learner = PreferenceLearner()
         self.last_dispatched_dir: Optional[Path] = None
         self.current_filter_mode: str = "all"  # "all", "selected", "vetoed"
+        self.cluster_mode: str = "standard"  # 连拍聚合度: "conservative", "standard", "aggressive"
+        self.keep_mode: int = 1
+        self.dynamic_keep: bool = False
 
         # 保持兼容测试
         self.face_strip = FaceStripWidget()
@@ -263,6 +269,16 @@ class MainWindow(QMainWindow):
         self.badge_vetoed = QLabel("❌ 淘汰: 0")
         self.badge_vetoed.setStyleSheet("color: #f87171; font-size: 11px; padding: 2px 8px; margin-left: 6px; background-color: #2b1d20; border-radius: 4px;")
         self.toolbar.addWidget(self.badge_vetoed)
+
+        # 连拍聚合程度 (相似度容差) 实时切换控件
+        self.toolbar.addSeparator()
+        lbl_cluster = QLabel("连拍聚合:")
+        lbl_cluster.setStyleSheet("color: #64748b; font-size: 11px; font-weight: bold; margin-left: 8px; margin-right: 4px;")
+        self.toolbar.addWidget(lbl_cluster)
+
+        self.cluster_switcher = ClusterToleranceWidget(default_mode="standard", parent=self)
+        self.cluster_switcher.tolerance_changed.connect(self._on_cluster_mode_changed)
+        self.toolbar.addWidget(self.cluster_switcher)
 
         # 右侧操作区
         spacer = QWidget()
@@ -421,10 +437,16 @@ class MainWindow(QMainWindow):
         QMessageBox.critical(self, "读取失败", f"扫描照片目录失败: {err_msg}")
         self.lbl_status.setText("扫描失败，请重试。")
 
-    def _on_start_analysis(self, keep_mode: int, dynamic_keep: bool):
+    def _on_start_analysis(self, keep_mode: int, dynamic_keep: bool, cluster_mode: str = "standard"):
         """启动后台智能选片流水线"""
         if not self.items:
             return
+
+        self.keep_mode = keep_mode
+        self.dynamic_keep = dynamic_keep
+        self.cluster_mode = cluster_mode
+        if hasattr(self, "cluster_switcher"):
+            self.cluster_switcher.set_mode(cluster_mode)
 
         self.setup_view.set_analyzing(True, "正在准备分析流水线...", 5)
         self.btn_dispatch.setEnabled(False)
@@ -433,12 +455,48 @@ class MainWindow(QMainWindow):
             items=self.items,
             keep_mode=keep_mode,
             dynamic_keep=dynamic_keep,
-            weights=self.learner.preference.weights
+            weights=self.learner.preference.weights,
+            cluster_mode=cluster_mode
         )
         self.worker.progress.connect(self._on_analysis_progress)
         self.worker.finished_analysis.connect(self._on_analysis_finished)
         self.worker.error.connect(self._on_analysis_error)
         self.worker.start()
+
+    def _on_cluster_mode_changed(self, mode: str):
+        """用户在审查界面实时切换连拍聚合度 (零延迟即时重聚类，无需重扫人脸)"""
+        if not self.items:
+            self.cluster_mode = mode
+            return
+
+        self.cluster_mode = mode
+        cluster = BurstCluster(mode=mode)
+        new_groups = cluster.cluster(self.items)
+
+        ranker = PhotoRanker(
+            weights=self.learner.preference.weights,
+            default_keep_count=self.keep_mode,
+            dynamic_margin_ratio=0.03
+        )
+        for g in new_groups:
+            ranker.rank_group(g, keep_count=self.keep_mode, dynamic_keep=self.dynamic_keep)
+
+        self.groups = new_groups
+        self._refresh_group_list()
+
+        # 刷新顶部徽标与胶囊统计
+        total_selected = sum(1 for it in self.items if it.is_selected)
+        total_vetoed = sum(1 for it in self.items if it.is_vetoed)
+        self.badge_all.setText(f"全部: {len(self.items)}")
+        self.badge_selected.setText(f"★ 精选: {total_selected}")
+        self.badge_vetoed.setText(f"❌ 淘汰: {total_vetoed}")
+        self.scenario_filter.update_counts(len(self.groups), total_selected, total_vetoed)
+
+        if self.groups:
+            self.group_list.setCurrentRow(0)
+
+        preset_name = CLUSTER_PRESETS.get(mode, {}).get("name", mode)
+        self.lbl_status.setText(f"⚡ 已即时按【{preset_name}】重组为 {len(self.groups)} 组连拍 (精选 {total_selected} 张，零等待)")
 
     @Slot(int, int, str)
     def _on_analysis_progress(self, current: int, total: int, desc: str):

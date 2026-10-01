@@ -1,0 +1,140 @@
+"""
+连拍聚合程度 (相似度容差) 3 段式微胶囊切换控件 (Cluster Tolerance Switcher)
+商业级紧凑深色质感设计，提供 [🟢 保守] [🟡 标准 (推荐)] [🔴 激进] 零延迟即时重聚类切换
+"""
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QWidget, QHBoxLayout, QLabel, QPushButton, QButtonGroup, QFrame
+)
+
+
+class ClusterModeButton(QPushButton):
+    """单枚聚合模式按钮"""
+    def __init__(self, icon_str: str, title: str, mode_key: str, parent=None):
+        super().__init__(parent)
+        self.setCheckable(True)
+        self.setFixedHeight(26)
+        self.setCursor(Qt.PointingHandCursor)
+        self.mode_key = mode_key
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(6, 0, 6, 0)
+        layout.setSpacing(4)
+        layout.setAlignment(Qt.AlignCenter)
+
+        prefix = f"{icon_str} " if icon_str else ""
+        self.lbl_title = QLabel(f"{prefix}{title}")
+        self.lbl_title.setStyleSheet("background: transparent; font-size: 11px;")
+        layout.addWidget(self.lbl_title)
+
+        self._apply_style(False)
+
+    def _apply_style(self, checked: bool):
+        if checked:
+            if self.mode_key == "conservative":
+                bg = "#13281e"
+                border = "#10b981"
+                txt_col = "#34d399"
+            elif self.mode_key == "aggressive":
+                bg = "#2b181a"
+                border = "#f43f5e"
+                txt_col = "#fda4af"
+            else:  # standard
+                bg = "#292113"
+                border = "#f59e0b"
+                txt_col = "#fcd34d"
+
+            self.setStyleSheet(f"""
+                QPushButton {{
+                    background-color: {bg};
+                    border: 1px solid {border};
+                    border-radius: 4px;
+                }}
+            """)
+            self.lbl_title.setStyleSheet(f"color: {txt_col}; font-weight: bold; font-size: 11px; background: transparent;")
+        else:
+            self.setStyleSheet("""
+                QPushButton {{
+                    background-color: transparent;
+                    border: none;
+                    border-radius: 4px;
+                }}
+                QPushButton:hover {{
+                    background-color: #1e222b;
+                }}
+            """)
+            self.lbl_title.setStyleSheet("color: #8492a6; font-size: 11px; background: transparent;")
+
+    def setChecked(self, checked: bool):
+        super().setChecked(checked)
+        self._apply_style(checked)
+
+
+class ClusterToleranceWidget(QWidget):
+    """水平三段式聚类容差胶囊切换控件"""
+    tolerance_changed = Signal(str)  # "conservative", "standard", "aggressive"
+
+    def __init__(self, default_mode: str = "standard", parent=None):
+        super().__init__(parent)
+        self.current_mode = default_mode
+        self.setFixedHeight(30)
+        self._init_ui()
+
+    def _init_ui(self):
+        main_layout = QHBoxLayout(self)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
+
+        # 胶囊轨道容器
+        self.track_frame = QFrame(self)
+        self.track_frame.setFixedHeight(30)
+        self.track_frame.setStyleSheet("""
+            QFrame {
+                background-color: #13151a;
+                border: 1px solid #232732;
+                border-radius: 6px;
+            }
+        """)
+
+        track_layout = QHBoxLayout(self.track_frame)
+        track_layout.setContentsMargins(2, 2, 2, 2)
+        track_layout.setSpacing(2)
+
+        self.btn_group = QButtonGroup(self)
+        self.btn_group.setExclusive(True)
+
+        self.btn_cons = ClusterModeButton("🟢", "保守", "conservative", self)
+        self.btn_cons.setToolTip("细致抓拍模式：连拍间隔紧凑，对微表情极敏感，适合多表情保留")
+
+        self.btn_std = ClusterModeButton("🟡", "标准", "standard", self)
+        self.btn_std.setToolTip("标准平衡模式 (推荐)：同景别同姿态智能收敛，人像写真黄金标准")
+
+        self.btn_agg = ClusterModeButton("🔴", "激进", "aggressive", self)
+        self.btn_agg.setToolTip("深度去重模式：强力缩减总组数，同机位同动作深度折叠出片")
+
+        self.btn_group.addButton(self.btn_cons, 0)
+        self.btn_group.addButton(self.btn_std, 1)
+        self.btn_group.addButton(self.btn_agg, 2)
+
+        self.btn_group.idClicked.connect(self._on_button_clicked)
+
+        track_layout.addWidget(self.btn_cons)
+        track_layout.addWidget(self.btn_std)
+        track_layout.addWidget(self.btn_agg)
+
+        main_layout.addWidget(self.track_frame)
+
+        self.set_mode(self.current_mode)
+
+    def _on_button_clicked(self, btn_id: int):
+        mode_map = {0: "conservative", 1: "standard", 2: "aggressive"}
+        mode = mode_map.get(btn_id, "standard")
+        self.set_mode(mode)
+        self.tolerance_changed.emit(mode)
+
+    def set_mode(self, mode: str):
+        self.current_mode = mode
+        self.btn_cons.setChecked(mode == "conservative")
+        self.btn_std.setChecked(mode == "standard")
+        self.btn_agg.setChecked(mode == "aggressive")

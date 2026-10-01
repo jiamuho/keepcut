@@ -1,37 +1,90 @@
 """
-连拍与相似照片聚类分组引擎 (Burst & Similarity Cluster Engine)
-结合毫秒级拍摄时间戳与高速感知差异哈希 (dHash)，实现高精度无感连拍切分
+连拍与相似照片多维语义聚类分组引擎 (Multi-Dimensional Semantic Burst Cluster Engine)
+结合拍摄时间戳、高速感知哈希 (dHash) 以及人脸姿态/景别/朝向三层审美硬门禁，
+实现既能智能合并连续微表情与微动作，又绝不误伤不同景别与不同动作姿态的商业级精准聚类。
 """
 
 from datetime import datetime
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 from PIL import Image
 import numpy as np
 
 from core.data_models import ImageItem, BurstGroup
 
 
+# 聚类激进程度预设档位配置 (对标 Aftershoot / Narrative Select 商业级规范)
+CLUSTER_PRESETS: Dict[str, Dict[str, Any]] = {
+    "conservative": {
+        "name": "细致抓拍 (保守)",
+        "desc": "连拍间隔紧凑，对微表情和微动作极度敏感，适合多表情保留与抓拍写真",
+        "time_threshold_seconds": 2.5,
+        "max_group_duration_seconds": 8.0,
+        "dhash_distance_threshold": 12,
+        "dhash_anchor_threshold": 14,
+        "max_yaw_delta": 25.0,
+        "max_pitch_delta": 25.0,
+        "max_scale_ratio": 1.8,
+    },
+    "standard": {
+        "name": "标准平衡 (推荐)",
+        "desc": "容忍模特呼吸与短暂停顿，同景别同姿态智能收敛，人像客片日常黄金标准",
+        "time_threshold_seconds": 5.0,
+        "max_group_duration_seconds": 20.0,
+        "dhash_distance_threshold": 15,
+        "dhash_anchor_threshold": 18,
+        "max_yaw_delta": 35.0,
+        "max_pitch_delta": 30.0,
+        "max_scale_ratio": 2.5,
+    },
+    "aggressive": {
+        "name": "深度去重 (激进)",
+        "desc": "强力缩减总组数，同机位同动作深度折叠，只保送最顶尖精品成片",
+        "time_threshold_seconds": 8.0,
+        "max_group_duration_seconds": 40.0,
+        "dhash_distance_threshold": 18,
+        "dhash_anchor_threshold": 22,
+        "max_yaw_delta": 45.0,
+        "max_pitch_delta": 35.0,
+        "max_scale_ratio": 3.0,
+    },
+}
+
+
 class BurstCluster:
-    """连拍聚类分析器"""
+    """连拍聚类分析器 (支持多维审美硬门禁与三档聚合容差调节)"""
 
     def __init__(
         self,
-        time_threshold_seconds: float = 2.0,
-        max_group_duration_seconds: float = 3.5,
-        dhash_distance_threshold: int = 14,
-        dhash_anchor_threshold: int = 16,
+        mode: str = "standard",
+        time_threshold_seconds: Optional[float] = None,
+        max_group_duration_seconds: Optional[float] = None,
+        dhash_distance_threshold: Optional[int] = None,
+        dhash_anchor_threshold: Optional[int] = None,
+        max_yaw_delta: Optional[float] = None,
+        max_pitch_delta: Optional[float] = None,
+        max_scale_ratio: Optional[float] = None,
     ):
         """
-        :param time_threshold_seconds: 连续两张照片视为连拍的最大时间间隔 (默认2.0秒)
-        :param max_group_duration_seconds: 单组连拍的最大持续总时长 (防止无限串联，默认3.5秒)
-        :param dhash_distance_threshold: 相邻照片允许的最大汉明距离 (0~64, 默认14)
-        :param dhash_anchor_threshold: 与组内起始基准照片允许的最大汉明距离 (防止景别漂移，默认16)
+        :param mode: 聚类模式 ("conservative", "standard", "aggressive")
+        :param time_threshold_seconds: 连续两张照片视为连拍的最大时间间隔
+        :param max_group_duration_seconds: 单组连拍的最大持续总时长 (防止景别长程漂移)
+        :param dhash_distance_threshold: 相邻照片允许的最大汉明距离 (0~64)
+        :param dhash_anchor_threshold: 与组内起始基准照片允许的最大汉明距离
+        :param max_yaw_delta: 头部左右偏航角允许的最大变化幅度 (度)
+        :param max_pitch_delta: 头部俯仰角允许的最大变化幅度 (度)
+        :param max_scale_ratio: 人脸景别缩放倍率允许的最大变化 (特写 vs 全身硬锁)
         """
-        self.time_threshold_seconds = time_threshold_seconds
-        self.max_group_duration_seconds = max_group_duration_seconds
-        self.dhash_distance_threshold = dhash_distance_threshold
-        self.dhash_anchor_threshold = dhash_anchor_threshold
+        self.mode = mode if mode in CLUSTER_PRESETS else "standard"
+        preset = CLUSTER_PRESETS[self.mode]
+
+        self.time_threshold_seconds = time_threshold_seconds if time_threshold_seconds is not None else preset["time_threshold_seconds"]
+        self.max_group_duration_seconds = max_group_duration_seconds if max_group_duration_seconds is not None else preset["max_group_duration_seconds"]
+        self.dhash_distance_threshold = dhash_distance_threshold if dhash_distance_threshold is not None else preset["dhash_distance_threshold"]
+        self.dhash_anchor_threshold = dhash_anchor_threshold if dhash_anchor_threshold is not None else preset["dhash_anchor_threshold"]
+        self.max_yaw_delta = max_yaw_delta if max_yaw_delta is not None else preset["max_yaw_delta"]
+        self.max_pitch_delta = max_pitch_delta if max_pitch_delta is not None else preset["max_pitch_delta"]
+        self.max_scale_ratio = max_scale_ratio if max_scale_ratio is not None else preset["max_scale_ratio"]
 
     @staticmethod
     def compute_dhash(image_path: str | Path, hash_size: int = 8) -> int:
@@ -46,15 +99,12 @@ class BurstCluster:
                     img.draft("L", (32, 32))
                 except Exception:
                     pass
-                # 调整为 (width=hash_size + 1, height=hash_size)，转灰度
                 resized = img.convert("L").resize(
                     (hash_size + 1, hash_size),
                     Image.Resampling.BILINEAR
                 )
                 pixels = np.asarray(resized, dtype=np.int32)
-                # 比较相邻列：若前列大于后列为 1，否则为 0
                 diff = pixels[:, :-1] > pixels[:, 1:]
-                # 扁平化转 64 位整型
                 hash_int = 0
                 for bit in diff.flatten():
                     hash_int = (hash_int << 1) | int(bit)
@@ -67,11 +117,60 @@ class BurstCluster:
         """计算两个 64 位哈希值的汉明距离 (二进制不同位的个数)"""
         return bin(hash1 ^ hash2).count("1")
 
+    # ================== 三大审美硬门禁 (Invariants) ==================
+
+    @staticmethod
+    def _check_view_orientation_invariant(it1: ImageItem, it2: ImageItem) -> bool:
+        """
+        硬门禁 1: 视角与朝向一致性锁。
+        正面人像与背影氛围照绝对互斥，严禁合并为同一组。
+        """
+        # 若一张明确为背影，而另一张具有正面五官且非背影，绝不合并
+        has_face_1 = it1.primary_face is not None and not it1.is_back_view
+        has_face_2 = it2.primary_face is not None and not it2.is_back_view
+        
+        if (it1.is_back_view and has_face_2) or (it2.is_back_view and has_face_1):
+            return False
+        return True
+
+    @staticmethod
+    def _check_scale_framing_invariant(it1: ImageItem, it2: ImageItem, max_ratio: float) -> bool:
+        """
+        硬门禁 2: 景别尺度一致性锁。
+        防止摄影师走近/变焦时，特写与全身照被错误合并导致全身照被淘汰。
+        """
+        f1 = it1.primary_face
+        f2 = it2.primary_face
+        if f1 is not None and f2 is not None and f1.bbox and f2.bbox:
+            a1 = (f1.bbox[2] - f1.bbox[0]) * (f1.bbox[3] - f1.bbox[1])
+            a2 = (f2.bbox[2] - f2.bbox[0]) * (f2.bbox[3] - f2.bbox[1])
+            if a1 > 0 and a2 > 0:
+                scale_ratio = max(a1, a2) / min(a1, a2)
+                if scale_ratio > max_ratio:
+                    return False
+        return True
+
+    @staticmethod
+    def _check_pose_yaw_pitch_invariant(it1: ImageItem, it2: ImageItem, max_yaw: float, max_pitch: float) -> bool:
+        """
+        硬门禁 3: 核心动作姿态锁。
+        通过头部偏航角 Yaw 与俯仰角 Pitch 变化检测动作重构。
+        当模特发生大幅度转头换动作时，绝不合并。
+        """
+        f1 = it1.primary_face
+        f2 = it2.primary_face
+        if f1 is not None and f2 is not None:
+            dyaw = abs(f1.yaw - f2.yaw)
+            dpitch = abs(f1.pitch - f2.pitch)
+            if dyaw > max_yaw or dpitch > max_pitch:
+                return False
+        return True
+
     def cluster(self, items: List[ImageItem]) -> List[BurstGroup]:
         """
-        对已扫描的照片列表进行连拍与相似度分组。
+        对已解析 EXIF (及可选 AI 人脸指标) 的照片列表进行智能语义分组。
         
-        :param items: 已解析 EXIF 的 ImageItem 列表
+        :param items: ImageItem 列表
         :return: 分组完成的 BurstGroup 列表
         """
         if not items:
@@ -86,14 +185,21 @@ class BurstCluster:
             )
         )
 
-        # 2. 预先计算并缓存每张图的 dHash
+        # 2. 预先计算并缓存每张图的 dHash (若未预计算)
         hashes: List[int] = []
         for item in sorted_items:
-            h = self.compute_dhash(item.jpg_path)
-            item.dhash = hex(h)
+            if item.dhash:
+                try:
+                    h = int(item.dhash, 16)
+                except Exception:
+                    h = self.compute_dhash(item.jpg_path)
+                    item.dhash = hex(h)
+            else:
+                h = self.compute_dhash(item.jpg_path)
+                item.dhash = hex(h)
             hashes.append(h)
 
-        # 3. 动态滑动窗口成组 (引入基准锚点与总时长约束，根治景别长程漂移与无限串联)
+        # 3. 动态滑动窗口成组 (结合三层审美硬门禁与弹性时间核)
         groups: List[BurstGroup] = []
         current_group_items: List[ImageItem] = [sorted_items[0]]
         anchor_index = 0
@@ -124,13 +230,34 @@ class BurstCluster:
             dist_prev = self.hamming_distance(prev_hash, curr_hash)
             dist_anchor = self.hamming_distance(anchor_hash, curr_hash)
 
-            # 判定条件：
-            # 1. 与上一张时间相隔极近 (<= time_threshold_seconds)
-            # 2. 与上一张构图接近 (<= dhash_distance_threshold)
-            # 3. 与组起始锚点时间未超长 (<= max_group_duration_seconds)
-            # 4. 与组起始锚点构图未严重漂移 (<= dhash_anchor_threshold)
+            # --- 校验三层审美硬门禁 ---
+            # 1. 视角朝向锁
+            view_ok = self._check_view_orientation_invariant(prev_item, curr_item)
+            # 2. 景别尺度锁 (相邻与锚点双重约束)
+            scale_ok = (
+                self._check_scale_framing_invariant(prev_item, curr_item, self.max_scale_ratio) and
+                self._check_scale_framing_invariant(anchor_item, curr_item, self.max_scale_ratio * 1.25)
+            )
+            # 3. 动作姿态锁 (相邻与锚点双重约束)
+            pose_ok = (
+                self._check_pose_yaw_pitch_invariant(prev_item, curr_item, self.max_yaw_delta, self.max_pitch_delta) and
+                self._check_pose_yaw_pitch_invariant(anchor_item, curr_item, self.max_yaw_delta * 1.3, self.max_pitch_delta * 1.3)
+            )
+
+            # 超高相似度微动作弹性时间奖励 (当构图高度重合，如 dist_prev <= 6，微幅放宽时间)
+            effective_time_threshold = self.time_threshold_seconds
+            if dist_prev <= 6 and pose_ok and scale_ok:
+                effective_time_threshold = self.time_threshold_seconds * 1.3
+
+            # 综合判定连拍合并：
+            # 1. 守住三层硬门禁 (视角、景别、姿态)
+            # 2. 满足相邻与锚点感知相似度
+            # 3. 满足弹性时间窗口与总时长防漂移约束
             is_burst = (
-                (time_diff <= self.time_threshold_seconds) and
+                view_ok and
+                scale_ok and
+                pose_ok and
+                (time_diff <= effective_time_threshold) and
                 (dist_prev <= self.dhash_distance_threshold) and
                 (span_from_anchor <= self.max_group_duration_seconds) and
                 (dist_anchor <= self.dhash_anchor_threshold)
