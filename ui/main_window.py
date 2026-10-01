@@ -414,8 +414,11 @@ class MainWindow(QMainWindow):
         self.groups = []  # 严禁在未分析前捏造任何伪连拍组
         raw_count = sum(1 for it in items if it.raw_path is not None)
 
-        # 停留在配置页，展示真实相册统计与保留策略
-        self.setup_view.show_ready(self.current_folder, len(items), raw_count, raw_exts_str)
+        # 获取相册封面缩略图 (使用最新/首张照片作为多文件层叠封面)
+        cover_path = items[0].jpg_path if items else None
+
+        # 停留在配置页，展示真实相册多文件层叠卡片与高对比度保留策略
+        self.setup_view.show_ready(self.current_folder, len(items), raw_count, raw_exts_str, cover_path=cover_path)
         self.lbl_status.setText(f"已发现 {len(items)} 张照片。请选择保留策略并点击【开始智能选片】。")
 
     @Slot(str)
