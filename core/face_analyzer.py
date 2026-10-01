@@ -28,14 +28,14 @@ class FaceAnalyzer:
     def __init__(
         self,
         model_path: Optional[str | Path] = None,
-        score_threshold: float = 0.35,
+        score_threshold: float = 0.58,
         nms_threshold: float = 0.3,
         sharpness_threshold: float = 75.0,
         blink_threshold: float = 0.35,
     ):
         """
         :param model_path: YuNet ONNX 模型路径
-        :param score_threshold: 人脸置信度阈值 (调整至 0.35，提升全身小人脸召回率)
+        :param score_threshold: 人脸置信度阈值 (0.58，彻底杜绝衣褶/鞋靴/树皮伪检出)
         :param nms_threshold: 非极大值抑制阈值
         :param sharpness_threshold: 人眼区域拉普拉斯方差脱焦下限阈值
         :param blink_threshold: 眼睛开合度下限阈值 (低于此值判定为闭眼)
@@ -114,18 +114,18 @@ class FaceAnalyzer:
         faces = self._detect_faces(small_img, detect_w, detect_h, scale)
         best_angle = 0
 
-        # 四向自适应人脸直立化：如果在当前方向未检出人脸，依次在 90°(顺)、270°(逆)、180° 尝试检测
-        if not faces:
+        # 四向自适应人脸直立化：仅在横构图相机直出 (w > h) 且未检出人脸时，尝试 90°/270° 顺逆时针检测
+        # 要求检测出的候选人脸具备高置信度 (>= 0.65)，彻底杜绝竖构图照片因树影/衣褶触发伪人脸误旋转 270°
+        if not faces and w > h:
             rotations = [
                 (90, cv2.ROTATE_90_CLOCKWISE),
                 (270, cv2.ROTATE_90_COUNTERCLOCKWISE),
-                (180, cv2.ROTATE_180),
             ]
             for angle, rot_code in rotations:
                 test_small = cv2.rotate(small_img, rot_code)
                 th, tw = test_small.shape[:2]
                 test_faces = self._detect_faces(test_small, tw, th, scale)
-                if test_faces:
+                if test_faces and max(f.confidence for f in test_faces) >= 0.65:
                     faces = test_faces
                     best_angle = angle
                     # 将高清原图同步旋转为真身直立朝向
@@ -142,6 +142,9 @@ class FaceAnalyzer:
             if global_sharpness < self.sharpness_threshold * 0.5:
                 item.is_vetoed = True
                 item.veto_reason = "未检测到人脸且全图严重模糊"
+            else:
+                # 全图清晰的无正脸照片 (如纯背影氛围照 / 环境空镜大片)
+                item.is_back_view = True
             item.primary_face = None
             return item
 
@@ -264,15 +267,17 @@ class FaceAnalyzer:
         skin_ratio = float(np.mean(skin_mask))
         dark_ratio = float(np.mean(y < 50))
 
-        # 低置信度候选框：若大量深色毛发且极少皮肤，或五官几何坍缩，或姿态角过大且无皮肤，判定为背影
-        if face.confidence < 0.55:
-            if dark_ratio > 0.50 and skin_ratio < 0.18:
+        # 几何畸变与毛发特征判断：
+        # 1. 强特征背影：极少皮肤 (skin < 10%) 且深色毛发为主 (dark > 35%)
+        if skin_ratio < 0.10 and dark_ratio > 0.35:
+            return True
+        # 2. 中置信度以下 (conf < 0.65)：五官几何严重失调或大角度背对且深色毛发超 40%
+        if face.confidence < 0.65:
+            if dark_ratio > 0.40 and (geom_ratio < 0.35 or abs(face.yaw) > 50.0) and skin_ratio < 0.25:
                 return True
-            if (geom_ratio < 0.30 or abs(face.yaw) > 50.0) and skin_ratio < 0.18:
-                return True
-        else:
-            if dark_ratio > 0.70 and skin_ratio < 0.08:
-                return True
+        # 3. 高置信度后脑勺：
+        if dark_ratio > 0.60 and skin_ratio < 0.10:
+            return True
 
         return False
 
@@ -303,7 +308,7 @@ class FaceAnalyzer:
             face.eye_openness = 1.0  # 中性开合度，不扣分
             face.smile_score = 0.5   # 中性表情分
 
-            # 计算主体发丝/头部轮廓区域的高频拉普拉斯锐度
+            # 计算主体发丝/头部轮廓区域的高频拉普拉斯锐度与光影
             x1, y1, x2, y2 = face.bbox
             crop = orig_img[max(0, y1):min(h, y2), max(0, x1):min(w, x2)]
             if crop.size > 0:
@@ -312,6 +317,7 @@ class FaceAnalyzer:
             else:
                 face.sharpness = 0.0
             face.is_defocused = face.sharpness < (self.sharpness_threshold * 0.5)
+            face.lighting_score = self._evaluate_face_lighting(orig_img, face.bbox)
             return
 
         # 两眼瞳孔距离
@@ -369,6 +375,48 @@ class FaceAnalyzer:
             face.is_smiling_eye = False
 
         face.is_defocused = face.sharpness < self.sharpness_threshold
+        face.lighting_score = self._evaluate_face_lighting(orig_img, face.bbox)
+
+    def _evaluate_face_lighting(self, orig_img: np.ndarray, bbox: List[int]) -> float:
+        """
+        人像摄影面部光影质感与曝光评估：
+        1. 面部中段亮度 (110~170 为柔美高调/正常曝光黄金区)
+        2. 过曝死白/高光溢出严厉惩罚 (检出额头/鼻梁等过曝 > 248)
+        3. 死黑欠曝/泥泞阴影惩罚 (阴影死黑 < 25)
+        4. 面部光影立体度 (适度对比度赋予骨相立体感)
+        """
+        h, w = orig_img.shape[:2]
+        x1, y1, x2, y2 = bbox
+        crop = orig_img[max(0, y1):min(h, y2), max(0, x1):min(w, x2)]
+        if crop.size == 0:
+            return 75.0
+
+        gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+        mean_lum = float(np.mean(gray))
+        std_lum = float(np.std(gray))
+
+        # 1. 均值亮度黄金区间 (以 135 为中心，110~165 属于自然通透人像曝光)
+        lum_diff = abs(mean_lum - 135.0)
+        base_lum_score = max(0.0, 100.0 - (lum_diff ** 1.25) * 0.45)
+
+        # 2. 高光死白惩罚 (强光直射导致皮肤失去纹理)
+        blown_ratio = float(np.mean(gray > 248))
+        blowout_penalty = min(30.0, blown_ratio * 350.0)
+
+        # 3. 死黑欠曝惩罚
+        shadow_ratio = float(np.mean(gray < 25))
+        shadow_penalty = min(20.0, shadow_ratio * 150.0)
+
+        # 4. 面部骨相立体反差 (标准方差 15~55 呈现通透柔光与立体骨相)
+        if 15.0 <= std_lum <= 55.0:
+            contrast_score = 100.0 - abs(std_lum - 35.0) * 0.5
+        elif std_lum < 15.0:
+            contrast_score = max(50.0, 100.0 - (15.0 - std_lum) * 1.5)
+        else:
+            contrast_score = max(40.0, 90.0 - (std_lum - 55.0) * 1.5)
+
+        total_lighting = base_lum_score * 0.60 + contrast_score * 0.40 - blowout_penalty - shadow_penalty
+        return float(np.clip(total_lighting, 10.0, 100.0))
 
     def _eval_single_eye(
         self,

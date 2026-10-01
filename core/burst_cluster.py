@@ -124,12 +124,15 @@ class BurstCluster:
     def _check_view_orientation_invariant(it1: ImageItem, it2: ImageItem) -> bool:
         """
         硬门禁 1: 视角与朝向一致性锁。
-        正面人像与背影氛围照绝对互斥，严禁合并为同一组。
+        正面人像、背影氛围照与空镜环境照绝对互斥，严禁跨类别合并。
         """
-        # 若一张明确为背影，而另一张具有正面五官且非背影，绝不合并
         has_face_1 = it1.primary_face is not None and not it1.is_back_view
         has_face_2 = it2.primary_face is not None and not it2.is_back_view
         
+        # 正面五官人像与背影/无正脸氛围照绝对互斥
+        if has_face_1 != has_face_2:
+            return False
+            
         if (it1.is_back_view and has_face_2) or (it2.is_back_view and has_face_1):
             return False
         return True
@@ -140,9 +143,12 @@ class BurstCluster:
         硬门禁 2: 景别尺度一致性锁。
         防止摄影师走近/变焦时，特写与全身照被错误合并导致全身照被淘汰。
         """
+        # 若任一照片为背影氛围照或无正脸，跳过人脸框尺度门禁
+        if it1.is_back_view or it2.is_back_view or it1.primary_face is None or it2.primary_face is None:
+            return True
         f1 = it1.primary_face
         f2 = it2.primary_face
-        if f1 is not None and f2 is not None and f1.bbox and f2.bbox:
+        if f1.bbox and f2.bbox:
             a1 = (f1.bbox[2] - f1.bbox[0]) * (f1.bbox[3] - f1.bbox[1])
             a2 = (f2.bbox[2] - f2.bbox[0]) * (f2.bbox[3] - f2.bbox[1])
             if a1 > 0 and a2 > 0:
@@ -166,19 +172,21 @@ class BurstCluster:
         通过头部偏航角 Yaw 与俯仰角 Pitch 变化检测动作重构。
         当模特发生大幅度转头换动作时，绝不合并。
         """
+        # 若任一照片为背影氛围照或无正脸，跳过五官姿态角门禁
+        if it1.is_back_view or it2.is_back_view or it1.primary_face is None or it2.primary_face is None:
+            return True
         f1 = it1.primary_face
         f2 = it2.primary_face
-        if f1 is not None and f2 is not None:
-            dyaw = abs(f1.yaw - f2.yaw)
-            dpitch = abs(f1.pitch - f2.pitch)
-            # 侧脸视角下，由于 5 关键点共线，cv2.solvePnP 俯仰角容易产生欧拉角奇点跳跃 (Gimbal Flip)
-            # 若两人脸朝向同一侧侧脸，大幅放宽俯仰角容差，避免同机位同方向侧脸连拍被误拆分
-            if (abs(f1.yaw) > 35.0 or abs(f2.yaw) > 35.0) and (f1.yaw * f2.yaw > 0):
-                if dyaw > max_yaw or dpitch > max_pitch * 2.5:
-                    return False
-            else:
-                if dyaw > max_yaw or dpitch > max_pitch:
-                    return False
+        dyaw = abs(f1.yaw - f2.yaw)
+        dpitch = abs(f1.pitch - f2.pitch)
+        # 侧脸视角下，由于 5 关键点共线，cv2.solvePnP 俯仰角容易产生欧拉角奇点跳跃 (Gimbal Flip)
+        # 若两人脸朝向同一侧侧脸，大幅放宽俯仰角容差，避免同机位同方向侧脸连拍被误拆分
+        if (abs(f1.yaw) > 35.0 or abs(f2.yaw) > 35.0) and (f1.yaw * f2.yaw > 0):
+            if dyaw > max_yaw or dpitch > max_pitch * 2.5:
+                return False
+        else:
+            if dyaw > max_yaw or dpitch > max_pitch:
+                return False
         return True
 
     def cluster(self, items: List[ImageItem]) -> List[BurstGroup]:

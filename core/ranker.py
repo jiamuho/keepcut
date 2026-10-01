@@ -23,20 +23,84 @@ class PhotoRanker:
         :param dynamic_margin_ratio: 动态模式下，与第一名差距小于此比例时一同保留
         """
         self.weights = weights or {
-            "sharpness": 0.35,     # 人脸/眼部清晰度
-            "eye_openness": 0.25,  # 睁眼饱满度
-            "smile": 0.20,         # 表情与自然度
-            "pose": 0.10,          # 头部角度立体度
-            "aesthetic": 0.10,     # 全局光影构图
+            "sharpness": 0.32,     # 人脸/眼部清晰度
+            "eye_openness": 0.24,  # 睁眼饱满度与眼神光 (眼睛是心灵的窗户)
+            "lighting": 0.15,      # 面部光影与通透质感 (摄影是光的艺术)
+            "pose": 0.15,          # 头部角度立体度与体态
+            "smile": 0.14,         # 表情与自然度
         }
         self.default_keep_count = default_keep_count
         self.dynamic_margin_ratio = dynamic_margin_ratio
+
+    @staticmethod
+    def _effective_sharpness(sharpness: float) -> float:
+        """
+        基于光学 MTF 与人眼视网膜 Weber-Fechner 感知饱和定律的有效锐度压缩：
+        低于 750 时锐度细节与合焦差异极其关键，如实反映；
+        高于 750 (已达 2400万像素全画幅微米级睫毛毛孔真合焦) 时进行对数饱和压缩，
+        彻底抑制强反差高光边缘伪方差对五官神态与光影美感的干扰。
+        """
+        if sharpness <= 750.0:
+            return float(max(0.0, sharpness))
+        return float(750.0 + 45.0 * math.log(1.0 + (sharpness - 750.0) / 40.0))
+
+    @staticmethod
+    def compute_portrait_pose_score(yaw: float, pitch: float, roll: float = 0.0) -> float:
+        """
+        人像摄影黄金姿态角评分：
+        1. 0° ~ 36° 黄金半侧脸/正面脸 (秀出立体轮廓，得分 92~100)
+        2. 36° ~ 45° 经典侧脸回眸 (得分 80~92)
+        3. 45° ~ 60° 大幅度转头视线离开镜头依梯度递减 (得分 55~80)
+        4. -25° ~ 5° 自然平视与微收下巴显瘦黄金区 (得分 90~100)
+        5. -40° ~ -25° 唯美低头含蓄意境 (得分 80~90)
+        6. > 5° 仰拍露鼻孔严厉减分
+        """
+        abs_yaw = abs(yaw)
+        if abs_yaw <= 36.0:
+            yaw_score = 100.0 - (abs_yaw / 36.0) * 8.0
+        elif abs_yaw <= 45.0:
+            yaw_score = 92.0 - ((abs_yaw - 36.0) / 9.0) * 12.0
+        elif abs_yaw <= 60.0:
+            yaw_score = 80.0 - ((abs_yaw - 45.0) / 15.0) * 25.0
+        else:
+            yaw_score = max(20.0, 55.0 - (abs_yaw - 60.0) * 1.5)
+
+        if -25.0 <= pitch <= 5.0:
+            pitch_score = 100.0 - abs(pitch - (-8.0)) * 0.5
+        elif -40.0 <= pitch < -25.0:
+            pitch_score = 91.5 - abs(pitch - (-25.0)) * 0.8
+        elif pitch > 5.0:
+            pitch_score = max(20.0, 93.5 - (pitch - 5.0) * 2.5)
+        else:
+            pitch_score = max(20.0, 79.5 - abs(pitch - (-40.0)) * 1.5)
+
+        abs_roll = abs(roll)
+        roll_score = 100.0 if abs_roll <= 12.0 else max(50.0, 100.0 - (abs_roll - 12.0) * 1.5)
+        total_pose = yaw_score * 0.50 + pitch_score * 0.35 + roll_score * 0.15
+        return float(min(100.0, max(20.0, total_pose)))
+
+    @staticmethod
+    def _compute_eye_openness_score(openness: float, is_smiling_eye: bool) -> float:
+        """
+        生理与审美双重眼神饱满度打分：
+        1. 杜氏微笑 (月牙笑眼) 保护机制：真诚笑脸免除微闭眼扣分
+        2. 眼神光充足饱满 (openness >= 0.75): 得分 85 ~ 100
+        3. 正常自然睁眼 (0.55 <= openness < 0.75): 得分 55 ~ 85
+        4. 耷拉无神/迷离闭眼 (openness < 0.55): 加速衰减
+        """
+        if is_smiling_eye:
+            return min(100.0, max(88.0, openness * 100.0 + 20.0))
+        if openness >= 0.75:
+            return 85.0 + (openness - 0.75) / 0.25 * 15.0
+        elif openness >= 0.55:
+            return 55.0 + (openness - 0.55) / 0.20 * 30.0
+        else:
+            return max(0.0, (openness / 0.55) * 55.0)
 
     def evaluate_item_score(self, item: ImageItem, max_group_sharpness: Optional[float] = None) -> float:
         """
         计算单张照片的综合品质得分 (0.0 ~ 100.0)。
         若触发硬指标否决 (闭眼/脱焦)，最终得分归零。
-        采用组内相对最大清晰度归一化 (S / S_max)^2，彻底拉开分差，杜绝微虚反超。
         """
         if item.is_vetoed:
             item.final_score = 0.0
@@ -44,33 +108,36 @@ class PhotoRanker:
 
         face = item.primary_face
         if face is None:
-            item.final_score = 30.0
-            return 30.0
+            # 优质空镜/无正脸构图大片 (已通过画质质检)
+            item.final_score = round(float(item.aesthetic_score if item.aesthetic_score > 0 else 75.0), 1)
+            return item.final_score
 
         # 氛围背影/侧背人像评分模式：免除睁眼与表情惩罚，综合评估主体发丝焦点与构图
         if face.is_back_view or item.is_back_view:
             max_s = max(max_group_sharpness or 120.0, 1.0)
-            rel_sharpness = min(1.0, face.sharpness / max_s)
+            eff_s = self._effective_sharpness(face.sharpness)
+            eff_max = self._effective_sharpness(max_s)
+            rel_sharpness = min(1.0, eff_s / eff_max)
             sharpness_score = float(100.0 * (rel_sharpness ** 2))
+            lighting_val = getattr(face, "lighting_score", 75.0)
             aesthetic_val = item.aesthetic_score if item.aesthetic_score > 0 else 75.0
             total_score = (
-                0.50 * sharpness_score +
-                0.30 * 85.0 +
-                0.20 * aesthetic_val
+                0.45 * sharpness_score +
+                0.30 * lighting_val +
+                0.25 * aesthetic_val
             )
             item.final_score = round(float(total_score), 1)
             return item.final_score
 
-        # 1. 组内相对清晰度得分 (以当前连拍组最高锐度为锚点 100 分，非线性平方加速衰减)
+        # 1. 组内相对清晰度得分 (Weber-Fechner 感知饱和与组内相对锚点结合)
         max_s = max(max_group_sharpness or 120.0, 1.0)
-        rel_sharpness = min(1.0, face.sharpness / max_s)
+        eff_s = self._effective_sharpness(face.sharpness)
+        eff_max = self._effective_sharpness(max_s)
+        rel_sharpness = min(1.0, eff_s / eff_max)
         sharpness_score = float(100.0 * (rel_sharpness ** 2))
 
-        # 2. 睁眼度得分 (支持月牙笑眼审美保护)
-        if face.is_smiling_eye:
-            eye_score = min(100.0, max(85.0, face.eye_openness * 100.0 + 20.0))
-        else:
-            eye_score = min(100.0, face.eye_openness * 100.0)
+        # 2. 睁眼度得分 (支持月牙笑眼审美保护与非线性眼神光感知曲线)
+        eye_score = self._compute_eye_openness_score(face.eye_openness, face.is_smiling_eye)
 
         # 3. 表情与神态分
         if face.is_smiling_eye:
@@ -78,25 +145,20 @@ class PhotoRanker:
         else:
             smile_score = min(100.0, face.smile_score * 100.0)
 
-        # 4. 姿态角得分 (正脸或微侧脸 10~25度 得高分，极端侧脸或俯仰扣分)
-        abs_yaw = abs(face.yaw)
-        abs_pitch = abs(face.pitch)
-        if abs_yaw <= 30 and abs_pitch <= 20:
-            pose_score = 100.0 - (abs_yaw * 0.5 + abs_pitch * 0.5)
-        else:
-            pose_score = max(20.0, 100.0 - (abs_yaw * 1.5 + abs_pitch * 1.5))
+        # 4. 姿态角得分 (黄金视角分析)
+        pose_score = self.compute_portrait_pose_score(face.yaw, face.pitch, face.roll)
 
-        # 5. 全局美学分 (预留接口，默认 75.0，接入 LAION 模型后更新)
-        aesthetic_score = item.aesthetic_score if item.aesthetic_score > 0 else 75.0
+        # 5. 面部光影质感与曝光分 (兼容全局美学分)
+        lighting_score = getattr(face, "lighting_score", item.aesthetic_score if item.aesthetic_score > 0 else 75.0)
 
-        # 加权求和 (提高清晰度权重至 40%，确保焦点最锐者统治组内)
+        # 加权求和
         w = self.weights
         total_score = (
-            w.get("sharpness", 0.40) * sharpness_score +
-            w.get("eye_openness", 0.25) * eye_score +
-            w.get("smile", 0.20) * smile_score +
-            w.get("pose", 0.10) * pose_score +
-            w.get("aesthetic", 0.05) * aesthetic_score
+            w.get("sharpness", 0.32) * sharpness_score +
+            w.get("eye_openness", 0.24) * eye_score +
+            w.get("smile", 0.14) * smile_score +
+            w.get("pose", 0.15) * pose_score +
+            w.get("lighting", w.get("aesthetic", 0.15)) * lighting_score
         )
 
         item.final_score = round(float(total_score), 1)

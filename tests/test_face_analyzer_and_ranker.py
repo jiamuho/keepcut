@@ -371,4 +371,59 @@ def test_side_profile_single_sclera_evaluation():
     assert open_profile >= 0.55  # 远超 0.35 闭眼阈值
 
 
+def test_portrait_pose_scoring():
+    """测试人像摄影黄金姿态角评估：3/4侧颜微收下巴高分，大角度仰拍严重扣分"""
+    # 黄金 3/4 侧颜 + 微微低头收下巴
+    score_golden = PhotoRanker.compute_portrait_pose_score(yaw=25.0, pitch=-10.0, roll=2.0)
+    # 大仰拍 + 大角度转头 (露鼻孔、后脑勺侧向)
+    score_awkward = PhotoRanker.compute_portrait_pose_score(yaw=65.0, pitch=25.0, roll=15.0)
+
+    assert score_golden >= 90.0
+    assert score_awkward < 65.0
+    assert score_golden - score_awkward > 25.0
+
+
+def test_face_lighting_evaluation():
+    """测试面部光影质感与高光过曝/死黑拦截"""
+    analyzer = FaceAnalyzer()
+    
+    # 1. 黄金柔光人像 (均值 135，适度反差)
+    good_img = np.full((100, 100, 3), 135, dtype=np.uint8)
+    good_img[20:80, 20:80] = 160  # 高光立体提亮
+    score_good = analyzer._evaluate_face_lighting(good_img, [0, 0, 100, 100])
+
+    # 2. 强光过曝死白 (大面积 > 248)
+    blown_img = np.full((100, 100, 3), 252, dtype=np.uint8)
+    score_blown = analyzer._evaluate_face_lighting(blown_img, [0, 0, 100, 100])
+
+    assert score_good >= 85.0
+    assert score_blown < 60.0
+    assert score_good > score_blown
+
+
+def test_atmosphere_and_back_view_scoring():
+    """测试背影大片与空镜氛围照打分与精选机制"""
+    ranker = PhotoRanker(default_keep_count=1)
+
+    # 氛围背影大片
+    item_back = ImageItem(stem="BACK_01", jpg_path=Path("BACK_01.JPG"))
+    item_back.is_back_view = True
+    item_back.primary_face = FaceMetric(sharpness=200.0, is_back_view=True, lighting_score=85.0)
+    
+    # 空镜大片 (无正脸)
+    item_scene = ImageItem(stem="SCENE_01", jpg_path=Path("SCENE_01.JPG"))
+    item_scene.is_back_view = True
+    item_scene.primary_face = None
+
+    group = BurstGroup(group_id="ATMOSPHERE_01", items=[item_back])
+    ranker.rank_group(group)
+
+    assert item_back.final_score >= 75.0
+    assert item_back.is_selected is True
+
+    ranker.evaluate_item_score(item_scene)
+    assert item_scene.final_score >= 70.0
+
+
+
 
