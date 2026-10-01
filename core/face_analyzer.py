@@ -145,16 +145,24 @@ class FaceAnalyzer:
             item.primary_face = None
             return item
 
-        # 2. 选取主体人脸：优先挑选正脸，若全为背影则选取主体背影
-        for f in faces:
+        # 2. 选取主体人脸：
+        # 过滤极低置信度的噪点 (若存在 >= 0.60 的高置信人脸，丢弃 < 0.50 的疑似伪检出)
+        high_conf_faces = [f for f in faces if f.confidence >= 0.60]
+        valid_faces = high_conf_faces if high_conf_faces else faces
+
+        for f in valid_faces:
             if self._check_is_back_view(img, f):
                 f.is_back_view = True
 
-        frontal_faces = [f for f in faces if not f.is_back_view]
-        if frontal_faces:
-            primary = max(frontal_faces, key=lambda f: (f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1]))
-        else:
-            primary = max(faces, key=lambda f: (f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1]))
+        frontal_faces = [f for f in valid_faces if not f.is_back_view]
+        candidate_pool = frontal_faces if frontal_faces else valid_faces
+
+        # 综合置信度与有效面积选取主体人脸：置信度平方权重，彻底压制大面积但低置信度的树冠/背景噪点
+        def _face_priority_score(face: FaceMetric) -> float:
+            area = max(0.0, float((face.bbox[2] - face.bbox[0]) * (face.bbox[3] - face.bbox[1])))
+            return float((face.confidence ** 2) * math.sqrt(area))
+
+        primary = max(candidate_pool, key=_face_priority_score)
         
         # 挂载 5 个关键点坐标供特写控件高倍率放大
         raw_landmarks = getattr(primary, "_landmarks", None)
@@ -313,40 +321,46 @@ class FaceAnalyzer:
         # 眼部清晰度取较清晰的一只眼 (考虑侧脸光圈景深)
         face.sharpness = max(r_sharpness, l_sharpness)
 
-        # 双眼主从眼融合策略 (针对微侧脸、发丝碎发与侧逆光进行生理学自适应)
+        # 双眼主从眼融合策略 (针对侧脸透视、受光面与眼睫毛进行生理学自适应)
         max_open = max(r_open, l_open)
         min_open = min(r_open, l_open)
 
-        # 1. 真实眨眼判定：人类生理性眨眼必定是双眼同时闭合 (max_open < 0.40 且 min_open < 0.28)
-        # 若其中一只眼已经充分睁开 (max_open >= 0.55)，说明眼神坚定，绝非眨眼 (另一眼为侧脸透视或碎发阴影)
-        if max_open >= 0.55:
+        # 真实眨眼/闭眼判定：
+        # 若双眼中即使最睁开的一只眼仍不足 0.35，必定为闭眼、半闭眼或抓拍眨眼中途
+        is_both_closed = max_open < 0.35
+
+        if max_open >= 0.45:
             face.is_blinking = False
-            # 综合睁眼度以受光主眼为主 (权重 70%)，兼顾从眼
+            # 侧脸视角下，以受光/朝向镜头的主眼为主 (70%)，兼顾从眼
             face.eye_openness = float(0.70 * max_open + 0.30 * min_open)
         else:
             face.eye_openness = float(0.50 * max_open + 0.50 * min_open)
-            face.is_blinking = (max_open < 0.40 and min_open < 0.28) or (face.eye_openness < self.blink_threshold)
+            face.is_blinking = is_both_closed or (face.eye_openness < self.blink_threshold)
 
         # 2. 嘴角上扬与笑容指数 (Smile Intensity)
         mouth_width = float(np.linalg.norm(l_mouth - r_mouth))
         mouth_ratio = mouth_width / max(interocular, 1e-4)
 
-        # 嘴角向上相对鼻尖的距离投影
+        # 嘴角向上相对鼻尖与眼位的几何高度
+        # 真实展颜欢笑时嘴角明显向两侧扩展 (mouth_ratio > 0.88) 且向上提拉
         mouth_center_y = (r_mouth[1] + l_mouth[1]) * 0.5
         mouth_lift = (nose[1] - mouth_center_y) / max(interocular, 1e-4)
         
-        # 归一化笑容打分 (0.0 ~ 1.0)
-        raw_smile = (mouth_ratio - 0.65) * 2.2 + (mouth_lift + 0.6) * 1.5
+        # 人类静息嘴宽比约为 0.82，只有明显展颜笑时才提升至 0.95+
+        raw_smile = (mouth_ratio - 0.82) * 3.0 + (mouth_lift + 0.52) * 2.0
         face.smile_score = float(np.clip(raw_smile, 0.0, 1.0))
 
         # 3. 杜氏微笑 (Duchenne Smile) 月牙笑眼保护机制
-        # 摄影人类审美核心：开怀大笑时眼睛眯成弯月，绝不能判定为失误闭眼！
-        is_smile = face.smile_score >= 0.45
-        is_squinted_smile = max_open >= 0.20 or face.eye_openness >= 0.15
+        # 摄影审美核心：只有在开怀大笑 (smile_score >= 0.65) 且双眼对称自然微弯时，才激活笑眼保护
+        # 绝不容许单眼闭合、眼神耷拉或风吹挤眼的表情废片滥用笑眼免死金牌
+        is_genuine_smile = face.smile_score >= 0.65
+        is_symmetric_crescent = (max_open >= 0.22 and min_open >= 0.15 and abs(r_open - l_open) < 0.20)
 
-        if is_smile and is_squinted_smile:
+        if is_genuine_smile and is_symmetric_crescent:
             face.is_smiling_eye = True
             face.is_blinking = False
+        else:
+            face.is_smiling_eye = False
 
         face.is_defocused = face.sharpness < self.sharpness_threshold
 
@@ -358,7 +372,7 @@ class FaceAnalyzer:
         max_w: int,
         max_h: int
     ) -> Tuple[float, float]:
-        """计算单只眼睛的锐度与开闭度 (融合巩膜波谷凹陷与瞳孔宽高比)"""
+        """计算单只眼睛的锐度与开闭度 (结合巩膜眼白对比度与瞳孔长宽比)"""
         cx, cy = int(center[0]), int(center[1])
         bw = int(max(interocular * 0.22, 16))
         bh = int(max(interocular * 0.16, 12))
@@ -371,6 +385,9 @@ class FaceAnalyzer:
             return 0.0, 0.5
 
         patch = img[y1:y2, x1:x2]
+        if patch is None or patch.size == 0:
+            return 0.0, 0.5
+
         gray_patch = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
         ph, pw = gray_patch.shape
         if ph < 6 or pw < 6:
@@ -380,6 +397,7 @@ class FaceAnalyzer:
         sharpness = float(cv2.Laplacian(gray_patch, cv2.CV_64F).var())
 
         # 2. 巩膜-虹膜-巩膜 (Sclera-Iris-Sclera) 凹陷对比度 (白-黑-白特征)
+        # 睁开的人眼，水平中心切片必定呈现两端为较亮的巩膜眼白、中间为较暗的虹膜
         mid_strip = gray_patch[int(ph * 0.25) : int(ph * 0.75), :]
         if mid_strip.size > 0:
             col_means = np.mean(mid_strip, axis=0)
@@ -390,9 +408,12 @@ class FaceAnalyzer:
             right_max = float(np.max(col_means[min(pw - 1, c_center + delta_x):]))
             sclera_depth = min(left_max - iris_min, right_max - iris_min)
         else:
-            sclera_depth = 10.0
+            sclera_depth = 0.0
 
-        # 3. 暗部瞳孔连通域纵横比 (睁眼接近圆形/椭圆，闭眼为扁平细线)
+        # 巩膜眼白凹陷打分：必须有明确的眼白包围瞳孔 (差值 >= 6.0 才有眼白)
+        sclera_score = float(np.clip((sclera_depth - 6.0) / 20.0, 0.0, 1.0))
+
+        # 3. 瞳孔/虹膜连通域纵横比 (睁眼接近圆形/椭圆，闭眼为扁平细条)
         t = np.percentile(gray_patch, 25)
         dark_mask = (gray_patch < t).astype(np.uint8)
         kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))
@@ -404,16 +425,21 @@ class FaceAnalyzer:
             if cw * ch > max_w * max_h:
                 max_w, max_h = cw, ch
         aspect = max_h / (max_w + 1e-5)
+        width_ratio = max_w / (pw + 1e-5)
 
-        # 4. 垂直梯度跳变能量
-        gy = float(np.mean(np.abs(cv2.Sobel(gray_patch, cv2.CV_64F, 0, 1, ksize=3))))
+        # 细长横条 (闭眼睫毛横缝)：横贯几乎整个眼眶 (width_ratio > 0.70) 且纵横比极扁 (aspect < 0.35)
+        if width_ratio > 0.70 and aspect < 0.35:
+            aspect_score = 0.0
+        else:
+            aspect_score = float(np.clip((aspect - 0.28) / 0.25, 0.0, 1.0))
 
-        # 综合量化睁眼度 (0.0 ~ 1.0)
-        sclera_score = np.clip((sclera_depth - 4.0) / 10.0, 0.0, 1.0)
-        aspect_score = np.clip((aspect - 0.20) / 0.18, 0.0, 1.0)
-        grad_score = np.clip((gy - 10.0) / 14.0, 0.0, 1.0)
+        # 4. 巩膜眼白门禁：
+        # 人眼若没有眼白 (sclera_score <= 0.05)，则无论睫毛或阴影形状如何，总开合度强行压制在 0.20 以下
+        if sclera_score <= 0.05:
+            open_metric = float(sclera_score * 0.50 + aspect_score * 0.15)
+        else:
+            open_metric = float(sclera_score * 0.60 + aspect_score * 0.40)
 
-        open_metric = sclera_score * 0.45 + aspect_score * 0.40 + grad_score * 0.15
         return sharpness, float(np.clip(open_metric, 0.0, 1.0))
 
     def _estimate_head_pose(self, landmarks: np.ndarray, img_w: int, img_h: int) -> Tuple[float, float, float]:

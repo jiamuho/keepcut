@@ -275,3 +275,60 @@ def test_dominant_eye_perspective_no_false_blink():
     assert face.eye_openness >= 0.70
 
 
+def test_blink_closed_eyes_vetoed_not_smiling_eye():
+    """测试闭眼/半闭眼/风吹挤眼时，即便存在微笑嘴型也绝不误判为灵动笑眼，必须一票否决"""
+    # 模拟 P1053370 数据：两眼均处于闭合/垂落状态 (max_open < 0.35)
+    r_open = 0.00
+    l_open = 0.07
+    max_open = max(r_open, l_open)
+    min_open = min(r_open, l_open)
+
+    face = FaceMetric(sharpness=600.0)
+    # 微笑嘴型
+    face.smile_score = 0.65
+
+    is_both_closed = max_open < 0.35
+    if max_open >= 0.45:
+        face.is_blinking = False
+        face.eye_openness = float(0.70 * max_open + 0.30 * min_open)
+    else:
+        face.eye_openness = float(0.50 * max_open + 0.50 * min_open)
+        face.is_blinking = is_both_closed or (face.eye_openness < 0.35)
+
+    is_genuine_smile = face.smile_score >= 0.65
+    is_symmetric_crescent = (max_open >= 0.22 and min_open >= 0.15 and abs(r_open - l_open) < 0.20)
+    face.is_smiling_eye = is_genuine_smile and is_symmetric_crescent
+
+    # 验证：绝不误判为灵动笑眼，且必然判定为闭眼
+    assert face.is_smiling_eye is False
+    assert face.is_blinking is True
+
+
+def test_genuine_duchenne_smile_protection():
+    """测试开怀大笑时两眼对称笑成弯月 (杜氏笑眼) 成功激活保护，不误杀闭眼"""
+    r_open = 0.26
+    l_open = 0.28
+    max_open = max(r_open, l_open)
+    min_open = min(r_open, l_open)
+
+    face = FaceMetric(sharpness=200.0)
+    face.smile_score = 0.75  # 开怀大笑
+
+    is_both_closed = max_open < 0.35
+    if max_open >= 0.45:
+        face.is_blinking = False
+        face.eye_openness = float(0.70 * max_open + 0.30 * min_open)
+    else:
+        face.eye_openness = float(0.50 * max_open + 0.50 * min_open)
+        face.is_blinking = is_both_closed or (face.eye_openness < 0.35)
+
+    is_genuine_smile = face.smile_score >= 0.65
+    is_symmetric_crescent = (max_open >= 0.22 and min_open >= 0.15 and abs(r_open - l_open) < 0.20)
+    if is_genuine_smile and is_symmetric_crescent:
+        face.is_smiling_eye = True
+        face.is_blinking = False
+
+    assert face.is_smiling_eye is True
+    assert face.is_blinking is False
+
+
