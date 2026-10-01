@@ -86,3 +86,60 @@ def test_photo_card_widget_back_view_layout(qapp, tmp_path):
     assert "75.5" in card.face_metric_label.text()
     assert "睁眼" not in card.face_metric_label.text()
     assert "闭眼" not in card.face_metric_label.text()
+
+
+def test_scenario_filter_widget(qapp):
+    """测试场景过滤分段卡片组：常驻无滚动条截断，徽章与切换正常"""
+    from ui.widgets.scenario_filter import ScenarioFilterWidget
+    widget = ScenarioFilterWidget()
+    assert widget.height() == 126
+    assert widget.card_all.isChecked() is True
+
+    # 验证徽章刷新
+    widget.update_counts(65, 40, 15)
+    assert widget.card_all.badge.text() == "65 组"
+    assert widget.card_selected.badge.text() == "40 张"
+    assert widget.card_vetoed.badge.text() == "15 张"
+
+    # 验证切换
+    clicked_id = []
+    widget.filter_changed.connect(lambda i: clicked_id.append(i))
+    widget.set_current_row(1)
+    assert clicked_id == [1]
+    assert widget.card_selected.isChecked() is True
+    assert widget.card_all.isChecked() is False
+
+
+def test_in_place_toggle_and_pagination(qapp, tmp_path):
+    """测试核审工作区流式分页与原地极速刷新 (无卡顿重建)"""
+    from ui.widgets.comparison_view import GroupComparisonWidget
+    from PIL import Image
+    import numpy as np
+
+    # 创建 15 张模拟照片
+    items = []
+    for i in range(15):
+        p = tmp_path / f"P_{i:02d}.jpg"
+        Image.fromarray(np.zeros((100, 100, 3), dtype=np.uint8)).save(p)
+        items.append(ImageItem(stem=f"P_{i:02d}", jpg_path=p))
+
+    group = BurstGroup(group_id="BURST_15", items=items)
+    comp_view = GroupComparisonWidget()
+    comp_view.load_group(group)
+
+    # 验证大容量分页自动唤起，且当前页最多渲染 10 张
+    assert not comp_view.pagination_bar.isHidden()
+    assert len(comp_view.cards) == 10
+    assert comp_view.cards[0].item.stem == "P_00"
+
+    # 验证原地刷新状态 (无需重新重建所有卡片)
+    orig_card_id = id(comp_view.cards[0])
+    items[0].is_selected = True
+    comp_view.update_card_state("P_00")
+    assert id(comp_view.cards[0]) == orig_card_id
+    assert "★ 已精选" in comp_view.cards[0].badge_label.text()
+
+    # 验证下一页切换
+    comp_view._on_next_page()
+    assert len(comp_view.cards) == 5
+    assert comp_view.cards[0].item.stem == "P_10"

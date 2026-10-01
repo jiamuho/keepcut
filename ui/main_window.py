@@ -30,6 +30,7 @@ from core.dispatcher import PhotoDispatcher, DispatchMode
 from learner.preference_learner import PreferenceLearner
 from ui.widgets.dashboard import ProjectSetupWidget
 from ui.widgets.comparison_view import GroupComparisonWidget
+from ui.widgets.scenario_filter import ScenarioFilterWidget
 from ui.widgets.face_strip import FaceStripWidget
 from ui.styles import DARK_THEME_QSS
 from utils.image_io import ImageIO
@@ -317,17 +318,9 @@ class MainWindow(QMainWindow):
         filter_header.setStyleSheet("color: #94a3b8; font-size: 11px;")
         sidebar_layout.addWidget(filter_header)
 
-        self.filter_list = QListWidget()
-        self.filter_list.setFixedHeight(100)
-        self.item_all = QListWidgetItem("🖼️ 全部连拍组 (0)")
-        self.item_selected = QListWidgetItem("★ 仅看精选")
-        self.item_vetoed = QListWidgetItem("❌ 仅看淘汰废片")
-        self.filter_list.addItem(self.item_all)
-        self.filter_list.addItem(self.item_selected)
-        self.filter_list.addItem(self.item_vetoed)
-        self.filter_list.setCurrentRow(0)
-        self.filter_list.currentRowChanged.connect(self._on_filter_changed)
-        sidebar_layout.addWidget(self.filter_list)
+        self.scenario_filter = ScenarioFilterWidget()
+        self.scenario_filter.filter_changed.connect(self._on_filter_changed)
+        sidebar_layout.addWidget(self.scenario_filter)
 
         group_header = QLabel("<b>连拍动作组 (Bursts)</b>")
         group_header.setStyleSheet("color: #94a3b8; font-size: 11px;")
@@ -391,6 +384,7 @@ class MainWindow(QMainWindow):
 
     def _load_folder(self, folder: Path):
         """极速扫描目录，完成后展示就绪配置卡片"""
+        ImageIO.clear_cache()
         self.current_folder = folder
         self.lbl_album_title.setText(f"📁 {self.current_folder.name}")
         self.lbl_status.setText("正在极速索引相册目录...")
@@ -468,8 +462,8 @@ class MainWindow(QMainWindow):
         self.badge_selected.setText(f"★ 精选: {total_selected}")
         self.badge_vetoed.setText(f"❌ 淘汰: {total_vetoed}")
 
-        # 刷新侧边栏
-        self.item_all.setText(f"🖼️ 全部连拍组 ({len(groups)})")
+        # 刷新侧边栏场景过滤与连拍组
+        self.scenario_filter.update_counts(len(groups), total_selected, total_vetoed)
         self._refresh_group_list()
         if groups:
             self.group_list.setCurrentRow(0)
@@ -520,7 +514,7 @@ class MainWindow(QMainWindow):
             self.lbl_status.setText(f"当前连拍组: 组 {row + 1} (共 {self.active_group.count} 张，已精选 {sel_cnt} 张)")
 
     def _on_item_toggle_requested(self, stem: str):
-        """用户点击或按快捷键切换精选状态"""
+        """用户点击或按快捷键切换精选状态 (原地极速响应，0ms 卡顿)"""
         if not self.active_group:
             return
 
@@ -537,12 +531,16 @@ class MainWindow(QMainWindow):
 
         target_item.is_selected = not target_item.is_selected
         target_item.is_manually_modified = True
+        if target_item.is_selected:
+            # 人工选定精选时解除淘汰标记
+            target_item.is_vetoed = False
 
         if target_item.is_selected and original_ai_pick and (target_item.stem != original_ai_pick.stem):
             ok, explanation = self.learner.learn_from_correction(original_ai_pick, target_item)
             self.lbl_status.setText(f"💡 {explanation}")
 
-        self.comp_view.load_group(self.active_group)
+        # 原地刷新当前卡片，绝不全量重建 load_group，实现 0ms 极速响应！
+        self.comp_view.update_card_state(stem)
 
         curr_row = self.group_list.currentRow()
         if 0 <= curr_row < self.group_list.count():
@@ -555,6 +553,7 @@ class MainWindow(QMainWindow):
         total_vetoed = sum(1 for it in self.items if it.is_vetoed)
         self.badge_selected.setText(f"★ 精选: {total_selected}")
         self.badge_vetoed.setText(f"❌ 淘汰: {total_vetoed}")
+        self.scenario_filter.update_counts(len(self.groups), total_selected, total_vetoed)
 
     def _on_dispatch(self):
         """一键安全分流"""

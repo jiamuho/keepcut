@@ -115,68 +115,74 @@ class PhotoCardWidget(QFrame):
             self.face_metric_label.setText(f"<font color='#64748b'>总分 {self.item.final_score:.1f}</font>")
             return
 
-        img = ImageIO.read_cv2(self.item.jpg_path)
-        if img is None:
-            self.face_img_label.setText("无法载入")
-            return
+        cached_face = ImageIO.get_face_pixmap(self.item.stem)
+        if cached_face:
+            self.face_img_label.setPixmap(cached_face)
+        else:
+            img = ImageIO.read_cv2(self.item.jpg_path)
+            if img is None:
+                self.face_img_label.setText("无法载入")
+                return
 
-        # 同步应用四向人脸自适应直立旋转
-        if self.item.rotation_angle == 90:
-            img = cv2.rotate(img, cv2.ROTATE_90_CLOCKWISE)
-        elif self.item.rotation_angle == 270:
-            img = cv2.rotate(img, cv2.ROTATE_90_COUNTERCLOCKWISE)
-        elif self.item.rotation_angle == 180:
-            img = cv2.rotate(img, cv2.ROTATE_180)
+            # 同步应用四向人脸自适应直立旋转
+            if self.item.rotation_angle == 90:
+                img = cv2.rotate(img, cv2.ROTATE_90_CLOCKWISE)
+            elif self.item.rotation_angle == 270:
+                img = cv2.rotate(img, cv2.ROTATE_90_COUNTERCLOCKWISE)
+            elif self.item.rotation_angle == 180:
+                img = cv2.rotate(img, cv2.ROTATE_180)
 
-        h, w = img.shape[:2]
+            h, w = img.shape[:2]
+            is_back = getattr(face, "is_back_view", False) or getattr(self.item, "is_back_view", False)
+
+            if is_back and face.bbox and len(face.bbox) == 4:
+                # 氛围背影：以主体发丝/头部轮廓为中心自适应扩展裁切
+                x1, y1, x2, y2 = face.bbox
+                bw, bh = x2 - x1, y2 - y1
+                cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+                side = int(max(bw, bh) * 1.3)
+                crop_x1 = max(0, cx - side // 2)
+                crop_y1 = max(0, cy - side // 2)
+                crop_x2 = min(w, cx + side // 2)
+                crop_y2 = min(h, cy + side // 2)
+                crop = img[crop_y1:crop_y2, crop_x1:crop_x2]
+            elif hasattr(face, "landmarks") and len(face.landmarks) >= 5 and not is_back:
+                lm = np.array(face.landmarks)
+                r_eye, l_eye = lm[0], lm[1]
+                interocular = float(np.linalg.norm(l_eye - r_eye))
+                cx = int((r_eye[0] + l_eye[0]) * 0.5)
+                cy = int((r_eye[1] + l_eye[1]) * 0.5 + interocular * 0.25)
+                side = int(max(interocular * 2.8, 80))
+                crop_x1 = max(0, cx - side // 2)
+                crop_y1 = max(0, cy - side // 2)
+                crop_x2 = min(w, cx + side // 2)
+                crop_y2 = min(h, cy + side // 2)
+                crop = img[crop_y1:crop_y2, crop_x1:crop_x2]
+            elif face.bbox and len(face.bbox) == 4:
+                x1, y1, x2, y2 = face.bbox
+                bw, bh = x2 - x1, y2 - y1
+                cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+                side = int(max(bw, bh) * 1.1)
+                crop_x1 = max(0, cx - side // 2)
+                crop_y1 = max(0, cy - side // 2)
+                crop_x2 = min(w, cx + side // 2)
+                crop_y2 = min(h, cy + side // 2)
+                crop = img[crop_y1:crop_y2, crop_x1:crop_x2]
+            else:
+                crop = None
+
+            if crop is not None and crop.size > 0:
+                crop_rgb = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)
+                ch, cw = crop_rgb.shape[:2]
+                qimg = QImage(crop_rgb.data, cw, ch, 3 * cw, QImage.Format_RGB888)
+                pix = QPixmap.fromImage(qimg)
+                scaled = pix.scaled(250, 135, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                ImageIO.set_face_pixmap(self.item.stem, scaled)
+                self.face_img_label.setPixmap(scaled)
+            else:
+                self.face_img_label.setText("未检出主体正脸" if not is_back else "氛围背影")
+
         is_back = getattr(face, "is_back_view", False) or getattr(self.item, "is_back_view", False)
-
-        if is_back and face.bbox and len(face.bbox) == 4:
-            # 氛围背影：以主体发丝/头部轮廓为中心自适应扩展裁切
-            x1, y1, x2, y2 = face.bbox
-            bw, bh = x2 - x1, y2 - y1
-            cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
-            side = int(max(bw, bh) * 1.3)
-            crop_x1 = max(0, cx - side // 2)
-            crop_y1 = max(0, cy - side // 2)
-            crop_x2 = min(w, cx + side // 2)
-            crop_y2 = min(h, cy + side // 2)
-            crop = img[crop_y1:crop_y2, crop_x1:crop_x2]
-        elif hasattr(face, "landmarks") and len(face.landmarks) >= 5 and not is_back:
-            lm = np.array(face.landmarks)
-            r_eye, l_eye = lm[0], lm[1]
-            interocular = float(np.linalg.norm(l_eye - r_eye))
-            cx = int((r_eye[0] + l_eye[0]) * 0.5)
-            cy = int((r_eye[1] + l_eye[1]) * 0.5 + interocular * 0.25)
-            side = int(max(interocular * 2.8, 80))
-            crop_x1 = max(0, cx - side // 2)
-            crop_y1 = max(0, cy - side // 2)
-            crop_x2 = min(w, cx + side // 2)
-            crop_y2 = min(h, cy + side // 2)
-            crop = img[crop_y1:crop_y2, crop_x1:crop_x2]
-        elif face.bbox and len(face.bbox) == 4:
-            x1, y1, x2, y2 = face.bbox
-            bw, bh = x2 - x1, y2 - y1
-            cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
-            side = int(max(bw, bh) * 1.1)
-            crop_x1 = max(0, cx - side // 2)
-            crop_y1 = max(0, cy - side // 2)
-            crop_x2 = min(w, cx + side // 2)
-            crop_y2 = min(h, cy + side // 2)
-            crop = img[crop_y1:crop_y2, crop_x1:crop_x2]
-        else:
-            crop = None
-
-        if crop is not None and crop.size > 0:
-            crop_rgb = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)
-            ch, cw = crop_rgb.shape[:2]
-            qimg = QImage(crop_rgb.data, cw, ch, 3 * cw, QImage.Format_RGB888)
-            pix = QPixmap.fromImage(qimg)
-            scaled = pix.scaled(250, 135, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-            self.face_img_label.setPixmap(scaled)
-        else:
-            self.face_img_label.setText("未检出主体正脸" if not is_back else "氛围背影")
-
         if is_back:
             sharp_col = "#34d399" if face.sharpness >= 20 else "#f87171"
             self.face_metric_label.setText(
@@ -200,12 +206,19 @@ class PhotoCardWidget(QFrame):
             )
 
     def _load_full_image(self):
+        cached_full = ImageIO.get_full_pixmap(self.item.stem)
+        if cached_full:
+            self._raw_full_pixmap = cached_full
+            self._refresh_scaled_full_image()
+            return
+
         pix = ImageIO.read_qpixmap(
             self.item.jpg_path,
             rotation_angle=self.item.rotation_angle,
             max_size=(600, 900)
         )
         if not pix.isNull():
+            ImageIO.set_full_pixmap(self.item.stem, pix)
             self._raw_full_pixmap = pix
             self._refresh_scaled_full_image()
         else:
@@ -304,13 +317,15 @@ class PhotoCardWidget(QFrame):
 
 
 class GroupComparisonWidget(QWidget):
-    """当前组全景平铺对比区域 (单次横向滚动，全列上下对齐)"""
+    """当前组全景平铺对比区域 (支持连拍组直接平铺与大容量精选/废片流式分页，全列上下对齐)"""
     item_selection_toggled = Signal(str)
+    PAGE_SIZE: int = 10  # 单页最多渲染 10 张大图，保证 60fps 丝滑流畅
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.current_group: Optional[BurstGroup] = None
         self.cards: List[PhotoCardWidget] = []
+        self._page_index: int = 0
         self._init_ui()
 
     def _init_ui(self):
@@ -318,6 +333,58 @@ class GroupComparisonWidget(QWidget):
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(0)
 
+        # 1. 顶部流式分页导航条 (在大容量精选/淘汰模式下自动唤出)
+        self.pagination_bar = QWidget()
+        self.pagination_bar.setFixedHeight(36)
+        self.pagination_bar.setStyleSheet("""
+            QWidget {
+                background-color: #1a1d24;
+                border-bottom: 1px solid #282c37;
+            }
+            QPushButton {
+                background-color: #242832;
+                border: 1px solid #374151;
+                border-radius: 4px;
+                color: #cbd5e1;
+                padding: 2px 14px;
+                font-size: 11px;
+                font-weight: 500;
+            }
+            QPushButton:hover {
+                background-color: #323846;
+                color: #ffffff;
+                border-color: #10b981;
+            }
+            QPushButton:disabled {
+                background-color: #18191c;
+                color: #4b5563;
+                border-color: #262a34;
+            }
+        """)
+        pag_layout = QHBoxLayout(self.pagination_bar)
+        pag_layout.setContentsMargins(16, 0, 16, 0)
+
+        self.btn_prev_page = QPushButton("◀ 上一页 (前10张)")
+        self.btn_prev_page.setFixedHeight(24)
+        self.btn_prev_page.clicked.connect(self._on_prev_page)
+
+        self.lbl_page_info = QLabel("第 1 / 1 页")
+        self.lbl_page_info.setStyleSheet("color: #94a3b8; font-size: 12px; font-weight: bold;")
+
+        self.btn_next_page = QPushButton("下一页 (后10张) ▶")
+        self.btn_next_page.setFixedHeight(24)
+        self.btn_next_page.clicked.connect(self._on_next_page)
+
+        pag_layout.addWidget(self.btn_prev_page)
+        pag_layout.addStretch()
+        pag_layout.addWidget(self.lbl_page_info)
+        pag_layout.addStretch()
+        pag_layout.addWidget(self.btn_next_page)
+
+        self.pagination_bar.hide()
+        main_layout.addWidget(self.pagination_bar)
+
+        # 2. 横向滚动视口
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")
@@ -329,10 +396,15 @@ class GroupComparisonWidget(QWidget):
         self.h_layout.setAlignment(Qt.AlignLeft)
 
         self.scroll.setWidget(self.container)
-        main_layout.addWidget(self.scroll)
+        main_layout.addWidget(self.scroll, 1)
 
     def load_group(self, group: Optional[BurstGroup]):
         self.current_group = group
+        self._page_index = 0
+        self._render_current_page()
+
+    def _render_current_page(self):
+        """渲染当前分页的卡片，控制在 10 张以内实现超低延迟秒级加载"""
         self.cards.clear()
 
         # 清空现有子控件
@@ -342,14 +414,58 @@ class GroupComparisonWidget(QWidget):
             if w:
                 w.deleteLater()
 
-        if not group or not group.items:
+        if not self.current_group or not self.current_group.items:
+            self.pagination_bar.hide()
             return
 
-        for idx, it in enumerate(group.items, start=1):
-            card = PhotoCardWidget(it, index=idx)
+        total_items = len(self.current_group.items)
+        if total_items <= self.PAGE_SIZE:
+            self.pagination_bar.hide()
+            items_to_render = self.current_group.items
+            start_num = 1
+        else:
+            self.pagination_bar.show()
+            total_pages = (total_items + self.PAGE_SIZE - 1) // self.PAGE_SIZE
+            self._page_index = max(0, min(self._page_index, total_pages - 1))
+            start_idx = self._page_index * self.PAGE_SIZE
+            end_idx = min(total_items, start_idx + self.PAGE_SIZE)
+            items_to_render = self.current_group.items[start_idx:end_idx]
+            start_num = start_idx + 1
+
+            self.lbl_page_info.setText(
+                f"第 {self._page_index + 1} / {total_pages} 页 · 当前显示 {start_idx + 1}~{end_idx} 张 (共 {total_items} 张)"
+            )
+            self.btn_prev_page.setEnabled(self._page_index > 0)
+            self.btn_next_page.setEnabled(self._page_index < total_pages - 1)
+
+        for offset, it in enumerate(items_to_render):
+            shortcut_num = (offset + 1) if offset < 9 else offset + 1
+            card = PhotoCardWidget(it, index=shortcut_num)
             card.toggled.connect(self._on_item_toggled)
             self.h_layout.addWidget(card)
             self.cards.append(card)
+
+        # 滚回视口最左侧
+        self.scroll.horizontalScrollBar().setValue(0)
+
+    def _on_prev_page(self):
+        if self._page_index > 0:
+            self._page_index -= 1
+            self._render_current_page()
+
+    def _on_next_page(self):
+        if self.current_group:
+            total_pages = (len(self.current_group.items) + self.PAGE_SIZE - 1) // self.PAGE_SIZE
+            if self._page_index < total_pages - 1:
+                self._page_index += 1
+                self._render_current_page()
+
+    def update_card_state(self, stem: str):
+        """原地刷新单张卡片精选/淘汰状态，零耗时零闪烁"""
+        for card in self.cards:
+            if card.item.stem == stem:
+                card.update_state_view()
+                break
 
     def _on_item_toggled(self, stem: str):
         self.item_selection_toggled.emit(stem)

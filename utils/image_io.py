@@ -13,7 +13,32 @@ from PySide6.QtCore import Qt
 
 
 class ImageIO:
-    """图像读取与方向纠正统一接口"""
+    """图像读取与方向纠正统一接口，集成高性能内存 Pixmap 缓存池"""
+
+    _FACE_PIXMAP_CACHE: dict = {}
+    _FULL_PIXMAP_CACHE: dict = {}
+
+    @classmethod
+    def get_face_pixmap(cls, stem: str) -> Optional[QPixmap]:
+        return cls._FACE_PIXMAP_CACHE.get(stem)
+
+    @classmethod
+    def set_face_pixmap(cls, stem: str, pix: QPixmap):
+        cls._FACE_PIXMAP_CACHE[stem] = pix
+
+    @classmethod
+    def get_full_pixmap(cls, stem: str) -> Optional[QPixmap]:
+        return cls._FULL_PIXMAP_CACHE.get(stem)
+
+    @classmethod
+    def set_full_pixmap(cls, stem: str, pix: QPixmap):
+        cls._FULL_PIXMAP_CACHE[stem] = pix
+
+    @classmethod
+    def clear_cache(cls):
+        """清空内存图片缓存"""
+        cls._FACE_PIXMAP_CACHE.clear()
+        cls._FULL_PIXMAP_CACHE.clear()
 
     @staticmethod
     def read_cv2(image_path: str | Path) -> Optional[np.ndarray]:
