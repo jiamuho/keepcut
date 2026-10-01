@@ -1,199 +1,323 @@
 """
-看板与空状态引导控件 (Empty State & Folder Ready Dashboard)
-提供直观的拖拽导入引导、无截断的高清晰度数据卡片，消除无数据时的黑色死区与控件冗余
+相册导入与选片配置面板 (Project Setup & Ingestion Dashboard)
+对标 Aftershoot / Narrative Select 商业级极简线性工作流：
+1. 初始空状态：支持拖拽与快速浏览选择；
+2. 导入就绪态：清晰展示照片与 RAW 统计，极简单选每组保留策略，唯一启动大按钮；
+3. 分析执行态：平滑进度条、详细执行步骤与动态剩余时间显示。
 """
 
 from pathlib import Path
 from typing import Optional
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame, QComboBox
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame,
+    QRadioButton, QButtonGroup, QProgressBar, QStackedWidget
 )
 
 
-class EmptyStateView(QWidget):
-    """状态 1: 尚未选择文件夹时的引导界面"""
+class ProjectSetupWidget(QWidget):
+    """商业级相册导入与启动配置统一工作面板"""
     browse_clicked = Signal()
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self._init_ui()
-
-    def _init_ui(self):
-        layout = QVBoxLayout(self)
-        layout.setAlignment(Qt.AlignCenter)
-        layout.setSpacing(16)
-
-        # 核心图标与引导
-        icon_label = QLabel("📷")
-        icon_label.setStyleSheet("font-size: 64px; background: transparent;")
-        icon_label.setAlignment(Qt.AlignCenter)
-        layout.addWidget(icon_label)
-
-        title = QLabel("将相机照片文件夹拖入此处，或点击浏览选择")
-        title.setStyleSheet("font-size: 18px; font-weight: bold; color: #f0f2f5; background: transparent;")
-        title.setAlignment(Qt.AlignCenter)
-        layout.addWidget(title)
-
-        subtitle = QLabel("支持松下 (.RW2)、尼康 (.NEF)、索尼 (.ARW) 等相机 RAW 伴随 JPG 极速选优")
-        subtitle.setStyleSheet("font-size: 13px; color: #94a3b8; background: transparent;")
-        subtitle.setAlignment(Qt.AlignCenter)
-        layout.addWidget(subtitle)
-
-        # 居中浏览按钮
-        btn_browse = QPushButton("📁 浏览照片目录")
-        btn_browse.setFixedSize(160, 42)
-        btn_browse.setStyleSheet("""
-            QPushButton {
-                background-color: #2b2e37;
-                border: 1px solid #3c404d;
-                border-radius: 6px;
-                color: #ffffff;
-                font-weight: bold;
-                font-size: 14px;
-            }
-            QPushButton:hover {
-                background-color: #383c48;
-                border-color: #10b981;
-            }
-        """)
-        btn_browse.clicked.connect(self.browse_clicked.emit)
-        layout.addWidget(btn_browse, 0, Qt.AlignCenter)
-
-
-class StatCard(QFrame):
-    """单个指标数据卡片 (显式成员变量，杜绝 QSS 样式污染与文字截断)"""
-    def __init__(self, icon: str, title: str, initial_value: str, color: str = "#10b981", parent=None):
-        super().__init__(parent)
-        self.setObjectName("stat_card")
-        self.setFixedSize(240, 110)
-        self.setStyleSheet("""
-            #stat_card {
-                background-color: #202227;
-                border: 1px solid #2d3039;
-                border-radius: 8px;
-            }
-        """)
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 14, 16, 14)
-        layout.setSpacing(8)
-        layout.setAlignment(Qt.AlignCenter)
-
-        self.title_label = QLabel(f"{icon} {title}")
-        self.title_label.setStyleSheet("color: #94a3b8; font-size: 13px; font-weight: 500; background: transparent; border: none;")
-        self.title_label.setAlignment(Qt.AlignCenter)
-        layout.addWidget(self.title_label)
-
-        self.val_label = QLabel(initial_value)
-        self.val_label.setStyleSheet(f"color: {color}; font-size: 22px; font-weight: bold; background: transparent; border: none;")
-        self.val_label.setAlignment(Qt.AlignCenter)
-        layout.addWidget(self.val_label)
-
-    def set_value(self, text: str):
-        """精准更新数值文本"""
-        self.val_label.setText(text)
-
-
-class FolderReadyView(QWidget):
-    """状态 2: 文件夹已选定后的即时数据统计看板 (唯一操作面板)"""
     start_analysis_clicked = Signal(int, bool)  # keep_mode, dynamic_keep
     change_folder_clicked = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.current_folder: Optional[Path] = None
+        self.total_jpg = 0
+        self.total_raw = 0
+        self.raw_exts_str = ""
         self._init_ui()
 
     def _init_ui(self):
-        layout = QVBoxLayout(self)
+        main_layout = QVBoxLayout(self)
+        main_layout.setAlignment(Qt.AlignCenter)
+        main_layout.setContentsMargins(20, 20, 20, 20)
+
+        # 内部堆叠器：0=空状态引导，1=就绪配置卡片
+        self.stack = QStackedWidget()
+
+        # Page 0: 空状态引导页
+        self.page_empty = self._create_empty_page()
+        self.stack.addWidget(self.page_empty)
+
+        # Page 1: 就绪配置与启动卡片
+        self.page_ready = self._create_ready_page()
+        self.stack.addWidget(self.page_ready)
+
+        main_layout.addWidget(self.stack)
+
+    def _create_empty_page(self) -> QWidget:
+        """未导入相册时的拖拽引导页"""
+        page = QWidget()
+        layout = QVBoxLayout(page)
         layout.setAlignment(Qt.AlignCenter)
-        layout.setSpacing(28)
+        layout.setSpacing(18)
 
-        # 1. 目录路径
-        self.lbl_folder_path = QLabel("📁 当前相册: 尚未载入")
-        self.lbl_folder_path.setStyleSheet("font-size: 15px; font-weight: 600; color: #f0f2f5; background: transparent;")
-        self.lbl_folder_path.setAlignment(Qt.AlignCenter)
-        layout.addWidget(self.lbl_folder_path)
-
-        # 2. 统计卡片横排 (大字号、饱满间距)
-        cards_layout = QHBoxLayout()
-        cards_layout.setSpacing(18)
-        cards_layout.setAlignment(Qt.AlignCenter)
-
-        self.card_jpg = StatCard("📸", "待筛选照片", "0 张 JPG", "#38bdf8")
-        self.card_raw = StatCard("🎞️", "已配对 RAW 原片", "0 份", "#a78bfa")
-        self.card_time = StatCard("⏱️", "预估分析耗时", "约 0 秒", "#34d399")
-
-        cards_layout.addWidget(self.card_jpg)
-        cards_layout.addWidget(self.card_raw)
-        cards_layout.addWidget(self.card_time)
-        layout.addLayout(cards_layout)
-
-        # 3. 唯一的策略调节与大启动按钮栏
-        control_panel = QHBoxLayout()
-        control_panel.setSpacing(14)
-        control_panel.setAlignment(Qt.AlignCenter)
-
-        lbl_keep = QLabel("每组保留:")
-        lbl_keep.setStyleSheet("font-size: 13px; color: #cbd5e1; background: transparent;")
-        control_panel.addWidget(lbl_keep)
-
-        self.cb_keep = QComboBox()
-        self.cb_keep.addItems(["1 张 (最佳Top 1)", "2 张 (优选Top 2)", "动态分差 (分差<3%同时保留)"])
-        self.cb_keep.setFixedWidth(210)
-        self.cb_keep.setFixedHeight(38)
-        control_panel.addWidget(self.cb_keep)
-
-        btn_start = QPushButton("⚡ 立即开始智能选片")
-        btn_start.setObjectName("action_btn")
-        btn_start.setFixedSize(180, 38)
-        btn_start.setStyleSheet("""
-            QPushButton#action_btn {
-                background-color: #10b981;
-                border: 1px solid #059669;
-                border-radius: 6px;
-                color: #ffffff;
-                font-size: 14px;
-                font-weight: bold;
+        # 装饰性虚线拖拽区域
+        drop_box = QFrame()
+        drop_box.setFixedSize(560, 320)
+        drop_box.setStyleSheet("""
+            QFrame {
+                background-color: #1a1c22;
+                border: 2px dashed #374151;
+                border-radius: 12px;
             }
-            QPushButton#action_btn:hover {
-                background-color: #059669;
+            QFrame:hover {
+                border-color: #10b981;
+                background-color: #1e222a;
             }
         """)
-        btn_start.clicked.connect(self._on_start)
-        control_panel.addWidget(btn_start)
+        box_layout = QVBoxLayout(drop_box)
+        box_layout.setAlignment(Qt.AlignCenter)
+        box_layout.setSpacing(14)
 
-        btn_change = QPushButton("更换目录")
-        btn_change.setFixedSize(90, 38)
-        btn_change.setStyleSheet("""
+        icon_label = QLabel("📷")
+        icon_label.setStyleSheet("font-size: 54px; background: transparent;")
+        icon_label.setAlignment(Qt.AlignCenter)
+        box_layout.addWidget(icon_label)
+
+        title = QLabel("将相机照片文件夹拖入此处，或点击浏览选择")
+        title.setStyleSheet("font-size: 16px; font-weight: bold; color: #f1f5f9; background: transparent;")
+        title.setAlignment(Qt.AlignCenter)
+        box_layout.addWidget(title)
+
+        subtitle = QLabel("支持松下 (.RW2)、尼康 (.NEF)、索尼 (.ARW) 等相机 RAW 伴随 JPG 极速选优")
+        subtitle.setStyleSheet("font-size: 12px; color: #94a3b8; background: transparent;")
+        subtitle.setAlignment(Qt.AlignCenter)
+        box_layout.addWidget(subtitle)
+
+        btn_browse = QPushButton("📁 浏览打开相册")
+        btn_browse.setFixedSize(160, 42)
+        btn_browse.setStyleSheet("""
             QPushButton {
-                background-color: #2b2e37;
-                border: 1px solid #3c404d;
+                background-color: #2e3440;
+                border: 1px solid #4c566a;
                 border-radius: 6px;
-                color: #94a3b8;
+                color: #eceff4;
+                font-weight: bold;
                 font-size: 13px;
             }
             QPushButton:hover {
-                background-color: #383c48;
-                color: #f0f2f5;
+                background-color: #3b4252;
+                border-color: #10b981;
+            }
+        """)
+        btn_browse.clicked.connect(self.browse_clicked.emit)
+        box_layout.addWidget(btn_browse, 0, Qt.AlignCenter)
+
+        layout.addWidget(drop_box)
+        return page
+
+    def _create_ready_page(self) -> QWidget:
+        """相册扫描就绪后的配置卡片"""
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setAlignment(Qt.AlignCenter)
+
+        card = QFrame()
+        card.setFixedSize(560, 420)
+        card.setStyleSheet("""
+            QFrame {
+                background-color: #1e2128;
+                border: 1px solid #2d333f;
+                border-radius: 12px;
+            }
+        """)
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(28, 24, 28, 24)
+        card_layout.setSpacing(16)
+
+        # 1. 顶部相册标题与更换按钮
+        top_bar = QHBoxLayout()
+        self.lbl_folder_name = QLabel("📁 准备选片")
+        self.lbl_folder_name.setStyleSheet("font-size: 16px; font-weight: bold; color: #f8fafc; border: none; background: transparent;")
+        top_bar.addWidget(self.lbl_folder_name)
+
+        top_bar.addStretch()
+
+        btn_change = QPushButton("更换相册")
+        btn_change.setStyleSheet("""
+            QPushButton {
+                background: transparent;
+                border: 1px solid #4b5563;
+                border-radius: 4px;
+                color: #94a3b8;
+                padding: 4px 10px;
+                font-size: 12px;
+            }
+            QPushButton:hover {
+                background-color: #2d3748;
+                color: #f1f5f9;
+                border-color: #94a3b8;
             }
         """)
         btn_change.clicked.connect(self.change_folder_clicked.emit)
-        control_panel.addWidget(btn_change)
+        top_bar.addWidget(btn_change)
+        card_layout.addLayout(top_bar)
 
-        layout.addLayout(control_panel)
+        self.lbl_folder_path = QLabel("")
+        self.lbl_folder_path.setStyleSheet("color: #64748b; font-size: 11px; border: none; background: transparent;")
+        self.lbl_folder_path.setWordWrap(True)
+        card_layout.addWidget(self.lbl_folder_path)
 
-    def update_summary(self, folder: Path, total_jpg: int, total_raw: int, raw_exts: str):
-        """准确更新统计卡片数据"""
-        self.lbl_folder_path.setText(f"📁 当前相册: {folder.resolve()}")
-        self.card_jpg.set_value(f"{total_jpg} 张")
-        ext_str = f" ({raw_exts})" if raw_exts else ""
-        self.card_raw.set_value(f"{total_raw} 份{ext_str}")
-        est_sec = max(2, int(total_jpg * 0.08))
-        self.card_time.set_value(f"约 {est_sec} 秒")
+        # 2. 核心统计指标胶囊
+        stats_box = QHBoxLayout()
+        stats_box.setSpacing(12)
 
-    def _on_start(self):
-        idx = self.cb_keep.currentIndex()
-        keep_mode = 1 if idx == 0 else (2 if idx == 1 else 1)
-        dynamic_keep = (idx == 2)
+        self.pill_jpg = QLabel("📸 待选照片: 0 张")
+        self.pill_jpg.setStyleSheet("""
+            background-color: #1a2736;
+            color: #38bdf8;
+            border: 1px solid #0369a1;
+            border-radius: 6px;
+            padding: 8px 12px;
+            font-size: 13px;
+            font-weight: 600;
+        """)
+        stats_box.addWidget(self.pill_jpg)
+
+        self.pill_raw = QLabel("🎞️ 配对 RAW: 0 份")
+        self.pill_raw.setStyleSheet("""
+            background-color: #2b1f3d;
+            color: #c084fc;
+            border: 1px solid #7e22ce;
+            border-radius: 6px;
+            padding: 8px 12px;
+            font-size: 13px;
+            font-weight: 600;
+        """)
+        stats_box.addWidget(self.pill_raw)
+        card_layout.addLayout(stats_box)
+
+        # 3. 每组保留策略单选组
+        policy_label = QLabel("连拍每组保留策略:")
+        policy_label.setStyleSheet("color: #cbd5e1; font-weight: 600; font-size: 13px; border: none; background: transparent;")
+        card_layout.addWidget(policy_label)
+
+        self.btn_group = QButtonGroup(self)
+        self.rb_top1 = QRadioButton("极致精选 (每组推荐 1 张最优)")
+        self.rb_top2 = QRadioButton("优选备用 (每组保留 2 张)")
+        self.rb_dynamic = QRadioButton("智能动态保留 (微表情不同或分差 < 3% 同时双选)")
+
+        for rb in [self.rb_top1, self.rb_top2, self.rb_dynamic]:
+            rb.setStyleSheet("QRadioButton { color: #e2e8f0; font-size: 12px; spacing: 8px; border: none; background: transparent; }")
+            self.btn_group.addButton(rb)
+            card_layout.addWidget(rb)
+
+        self.rb_top1.setChecked(True)
+
+        card_layout.addSpacing(6)
+
+        # 4. 进度条 (默认隐藏)
+        self.progress_container = QWidget()
+        self.progress_container.setStyleSheet("border: none; background: transparent;")
+        prog_layout = QVBoxLayout(self.progress_container)
+        prog_layout.setContentsMargins(0, 0, 0, 0)
+        prog_layout.setSpacing(4)
+
+        self.lbl_progress_step = QLabel("准备开始分析...")
+        self.lbl_progress_step.setStyleSheet("color: #38bdf8; font-size: 11px; font-weight: 500;")
+        prog_layout.addWidget(self.lbl_progress_step)
+
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setFixedHeight(12)
+        self.progress_bar.setStyleSheet("""
+            QProgressBar {
+                background-color: #111827;
+                border-radius: 6px;
+                text-align: center;
+            }
+            QProgressBar::chunk {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #10b981, stop:1 #38bdf8);
+                border-radius: 6px;
+            }
+        """)
+        prog_layout.addWidget(self.progress_bar)
+        self.progress_container.setVisible(False)
+        card_layout.addWidget(self.progress_container)
+
+        # 5. 核心启动大按钮
+        self.btn_start = QPushButton("⚡ 开始智能选片 (一键全自动)")
+        self.btn_start.setFixedHeight(46)
+        self.btn_start.setCursor(Qt.PointingHandCursor)
+        self.btn_start.setStyleSheet("""
+            QPushButton {
+                background-color: #10b981;
+                border: none;
+                border-radius: 8px;
+                color: #ffffff;
+                font-size: 15px;
+                font-weight: bold;
+            }
+            QPushButton:hover {
+                background-color: #059669;
+            }
+            QPushButton:pressed {
+                background-color: #047857;
+            }
+            QPushButton:disabled {
+                background-color: #374151;
+                color: #9ca3af;
+            }
+        """)
+        self.btn_start.clicked.connect(self._on_start_clicked)
+        card_layout.addWidget(self.btn_start)
+
+        layout.addWidget(card)
+        return page
+
+    def show_empty(self):
+        """显示初始空状态"""
+        self.stack.setCurrentIndex(0)
+        self.progress_container.setVisible(False)
+        self.btn_start.setEnabled(True)
+
+    def show_ready(self, folder: Optional[Path], total_jpg: int, total_raw: int, raw_exts: str):
+        """显示导入完成就绪态"""
+        self.current_folder = folder
+        self.total_jpg = total_jpg
+        self.total_raw = total_raw
+        self.raw_exts_str = raw_exts
+
+        name = folder.name if folder else "照片相册"
+        path_str = str(folder.resolve()) if folder else ""
+        self.lbl_folder_name.setText(f"📁 {name}")
+        self.lbl_folder_path.setText(path_str)
+        self.pill_jpg.setText(f"📸 待选照片: {total_jpg} 张")
+
+        ext_suffix = f" ({raw_exts})" if raw_exts else ""
+        self.pill_raw.setText(f"🎞️ 配对 RAW: {total_raw} 份{ext_suffix}")
+
+        self.progress_container.setVisible(False)
+        self.btn_start.setEnabled(True)
+        self.btn_start.setText(f"⚡ 开始智能选片 ({total_jpg} 张)")
+        self.stack.setCurrentIndex(1)
+
+    def set_analyzing(self, is_running: bool, step_desc: str = "", progress_pct: int = 0):
+        """更新分析进行中的状态与进度条"""
+        self.progress_container.setVisible(is_running)
+        self.btn_start.setEnabled(not is_running)
+        if is_running:
+            self.btn_start.setText("正在执行智能选片...")
+            self.lbl_progress_step.setText(step_desc)
+            self.progress_bar.setValue(progress_pct)
+        else:
+            self.btn_start.setText(f"⚡ 开始智能选片 ({self.total_jpg} 张)")
+
+    def _on_start_clicked(self):
+        if self.rb_top1.isChecked():
+            keep_mode = 1
+            dynamic_keep = False
+        elif self.rb_top2.isChecked():
+            keep_mode = 2
+            dynamic_keep = False
+        else:
+            keep_mode = 1
+            dynamic_keep = True
+
         self.start_analysis_clicked.emit(keep_mode, dynamic_keep)
+
+
+# 保留别名兼容老代码
+EmptyStateView = ProjectSetupWidget

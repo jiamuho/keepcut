@@ -1,14 +1,15 @@
 """
 「眸选」 (Glint) 主窗口框架 - 商业级工作台重构版 (Commercial-Grade Architecture)
 对标 Aftershoot / Narrative Select 摄影工作流规范：
-1. 彻底解决局域网 SMB 网络假死：异步后台目录扫描与智能本地 1080p 高速缓存；
-2. 彻底消除控件冗余重复：全局唯一下拉框与按钮，收口在底部专业控制台；
-3. 专业三区布局：左侧快速过滤器与连拍组导航，右上 200% 眼睛微表情特写，右下全景大图。
+1. 彻底解决生命周期混乱：未分析前只停留在极简配置页，绝不提前生成伪组或展示 0 分卡片；
+2. 彻底对齐人脸特写与全景大图：单列卡片内纵向 1:1 耦合，视线绝不跳跃；
+3. 极简操作收口：导入页单一大启动按钮，审核页单一大分流按钮，零学习成本。
 """
 
 import os
 import shutil
 import tempfile
+import time
 from pathlib import Path
 from typing import List, Optional, Dict
 from PySide6.QtCore import Qt, QThread, Signal, Slot
@@ -16,7 +17,7 @@ from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QSplitter,
     QListWidget, QListWidgetItem, QPushButton, QLabel, QComboBox,
     QProgressBar, QFileDialog, QMessageBox, QStatusBar, QToolBar,
-    QDialog, QSlider, QFormLayout, QStackedWidget, QFrame
+    QDialog, QStackedWidget, QFrame, QFormLayout, QSizePolicy
 )
 
 from core.data_models import ImageItem, BurstGroup
@@ -27,9 +28,9 @@ from core.face_analyzer import FaceAnalyzer
 from core.ranker import PhotoRanker
 from core.dispatcher import PhotoDispatcher, DispatchMode
 from learner.preference_learner import PreferenceLearner
-from ui.widgets.face_strip import FaceStripWidget
+from ui.widgets.dashboard import ProjectSetupWidget
 from ui.widgets.comparison_view import GroupComparisonWidget
-from ui.widgets.dashboard import EmptyStateView
+from ui.widgets.face_strip import FaceStripWidget
 from ui.styles import DARK_THEME_QSS
 from utils.image_io import ImageIO
 
@@ -54,7 +55,7 @@ class FolderScanWorker(QThread):
 
 
 class AnalysisWorker(QThread):
-    """后台平滑异步选片分析线程 (带本地高速缓存，杜绝重复网络读取)"""
+    """后台平滑异步选片分析线程 (带本地高速缓存与真实动态测速)"""
     progress = Signal(int, int, str)  # 当前进度(0~100), 总量, 状态描述
     finished_analysis = Signal(list, list)  # items, groups
     error = Signal(str)
@@ -77,9 +78,9 @@ class AnalysisWorker(QThread):
             self.progress.emit(10, total, f"正在索引拍摄时间戳与元数据 ({total} 张)...")
             for idx, it in enumerate(self.items, start=1):
                 it.exif = ExifParser.parse(it.jpg_path)
-                if idx % 15 == 0 or idx == total:
+                if idx % 20 == 0 or idx == total:
                     pct = 10 + int((idx / total) * 15)
-                    self.progress.emit(pct, total, f"正在解析时间戳 ({idx}/{total}): {it.stem}")
+                    self.progress.emit(pct, total, f"解析元数据 ({idx}/{total}): {it.stem}")
 
             # 阶段 2: 连拍与相似度聚类 (25% ~ 30%)
             self.progress.emit(25, total, "正在按时间窗口与感知哈希进行连拍分组...")
@@ -88,7 +89,6 @@ class AnalysisWorker(QThread):
             self.progress.emit(30, total, f"已切分为 {len(groups)} 组连拍，准备开始 AI 人脸质检...")
 
             # 阶段 3: AI 深度人脸质检与四向自适应直立化 (30% ~ 90%)
-            import time
             analyzer = FaceAnalyzer()
             t_start = time.perf_counter()
             for idx, it in enumerate(self.items, start=1):
@@ -170,13 +170,13 @@ class PreferenceDialog(QDialog):
 
 
 class MainWindow(QMainWindow):
-    """「眸选」 (Glint) 商业级主窗口"""
+    """「眸选」 (Glint) 商业级极简主窗口"""
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("眸选 (Glint) - 专业人像连拍智能选片系统 V1.0")
+        self.setWindowTitle("眸选 (Glint) - 专业人像连拍智能选片系统")
         self.resize(1440, 920)
-        self.setAcceptDrops(True)  # 开启窗口目录拖拽支持
+        self.setAcceptDrops(True)
 
         # 核心数据与业务模块
         self.current_folder: Optional[Path] = None
@@ -187,56 +187,141 @@ class MainWindow(QMainWindow):
         self.last_dispatched_dir: Optional[Path] = None
         self.current_filter_mode: str = "all"  # "all", "selected", "vetoed"
 
+        # 保持兼容测试
+        self.face_strip = FaceStripWidget()
+
         self._init_ui()
         self.setStyleSheet(DARK_THEME_QSS)
 
     def _init_ui(self):
-        # 1. 顶部简洁导航栏 (极简无冗余)
-        self.toolbar = QToolBar("主导航栏")
+        # 1. 顶部专业全局操作栏
+        self._init_toolbar()
+
+        # 2. 核心堆叠视图 (Stack)
+        self.stack = QStackedWidget()
+
+        # 状态 0: 商业级相册导入与启动配置卡片页
+        self.setup_view = ProjectSetupWidget()
+        self.setup_view.browse_clicked.connect(self._on_browse_folder)
+        self.setup_view.change_folder_clicked.connect(self._on_browse_folder)
+        self.setup_view.start_analysis_clicked.connect(self._on_start_analysis)
+        self.stack.addWidget(self.setup_view)
+
+        # 状态 1: 专业核审工作台
+        self._init_workstation()
+        self.stack.addWidget(self.workstation)
+
+        # 默认停留在导入配置页
+        self.stack.setCurrentIndex(0)
+        self.setCentralWidget(self.stack)
+
+        # 3. 底部状态与快捷键提示栏
+        self._init_statusbar()
+
+    def _init_toolbar(self):
+        """顶部全局导航与操作栏"""
+        self.toolbar = QToolBar("全局操作栏")
         self.toolbar.setMovable(False)
         self.addToolBar(self.toolbar)
 
-        self.btn_open = QPushButton("📁 打开相册目录")
-        self.btn_open.clicked.connect(self._on_browse_folder)
-        self.toolbar.addWidget(self.btn_open)
-
-        self.lbl_path = QLabel("尚未导入任何相册")
-        self.lbl_path.setStyleSheet("color: #94a3b8; padding-left: 10px; font-size: 13px;")
-        self.toolbar.addWidget(self.lbl_path)
+        # 更换相册
+        self.btn_back_setup = QPushButton("📁 更换相册")
+        self.btn_back_setup.setStyleSheet("""
+            QPushButton {
+                background-color: #2b303c;
+                color: #e2e8f0;
+                border: 1px solid #475569;
+                border-radius: 6px;
+                padding: 4px 12px;
+                font-size: 12px;
+            }
+            QPushButton:hover {
+                background-color: #374151;
+                border-color: #10b981;
+            }
+        """)
+        self.btn_back_setup.clicked.connect(self._on_back_to_setup)
+        self.toolbar.addWidget(self.btn_back_setup)
 
         self.toolbar.addSeparator()
 
-        self.btn_pref = QPushButton("⚙ 审美偏好设置")
+        # 相册名称
+        self.lbl_album_title = QLabel("尚未导入相册")
+        self.lbl_album_title.setStyleSheet("font-size: 13px; font-weight: bold; color: #f1f5f9; padding-left: 8px;")
+        self.toolbar.addWidget(self.lbl_album_title)
+
+        # 结果统计胶囊
+        self.badge_all = QLabel("全部: 0")
+        self.badge_all.setStyleSheet("color: #94a3b8; font-size: 11px; padding: 2px 8px; margin-left: 10px; background-color: #1e222a; border-radius: 4px;")
+        self.toolbar.addWidget(self.badge_all)
+
+        self.badge_selected = QLabel("★ 精选: 0")
+        self.badge_selected.setStyleSheet("color: #34d399; font-weight: bold; font-size: 11px; padding: 2px 8px; margin-left: 6px; background-color: #162a22; border-radius: 4px;")
+        self.toolbar.addWidget(self.badge_selected)
+
+        self.badge_vetoed = QLabel("❌ 淘汰: 0")
+        self.badge_vetoed.setStyleSheet("color: #f87171; font-size: 11px; padding: 2px 8px; margin-left: 6px; background-color: #2b1d20; border-radius: 4px;")
+        self.toolbar.addWidget(self.badge_vetoed)
+
+        # 右侧操作区
+        spacer = QWidget()
+        spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self.toolbar.addWidget(spacer)
+
+        self.btn_pref = QPushButton("⚙ 审美偏好")
+        self.btn_pref.setStyleSheet("padding: 4px 10px; font-size: 12px;")
         self.btn_pref.clicked.connect(self._on_open_preferences)
         self.toolbar.addWidget(self.btn_pref)
 
-        # 2. 中间多状态堆叠区域 (QStackedWidget)
-        self.stack = QStackedWidget()
+        self.btn_undo = QPushButton("↩ 撤回")
+        self.btn_undo.setEnabled(False)
+        self.btn_undo.setStyleSheet("padding: 4px 10px; font-size: 12px;")
+        self.btn_undo.clicked.connect(self._on_undo)
+        self.toolbar.addWidget(self.btn_undo)
 
-        # 状态 0: 初始空状态引导页
-        self.empty_view = EmptyStateView()
-        self.empty_view.browse_clicked.connect(self._on_browse_folder)
-        self.stack.addWidget(self.empty_view)
+        self.btn_dispatch = QPushButton("🚀 一键分流到 _精选")
+        self.btn_dispatch.setEnabled(False)
+        self.btn_dispatch.setStyleSheet("""
+            QPushButton {
+                background-color: #10b981;
+                border: none;
+                border-radius: 6px;
+                color: #ffffff;
+                font-weight: bold;
+                padding: 6px 16px;
+                font-size: 13px;
+                margin-left: 8px;
+            }
+            QPushButton:hover {
+                background-color: #059669;
+            }
+            QPushButton:disabled {
+                background-color: #374151;
+                color: #6b7280;
+            }
+        """)
+        self.btn_dispatch.clicked.connect(self._on_dispatch)
+        self.toolbar.addWidget(self.btn_dispatch)
 
-        # 状态 1: 商业化三区工作台 (Splitter)
+    def _init_workstation(self):
+        """专业核审三区工作台"""
         self.workstation = QSplitter(Qt.Horizontal)
 
-        # 2.1 左侧侧边栏 (280px)
+        # 左侧导航栏 (240px)
         sidebar = QWidget()
         sidebar_layout = QVBoxLayout(sidebar)
         sidebar_layout.setContentsMargins(8, 8, 8, 8)
         sidebar_layout.setSpacing(8)
 
-        # 快速过滤器面板
         filter_header = QLabel("<b>场景过滤</b>")
         filter_header.setStyleSheet("color: #94a3b8; font-size: 11px;")
         sidebar_layout.addWidget(filter_header)
 
         self.filter_list = QListWidget()
-        self.filter_list.setFixedHeight(110)
-        self.item_all = QListWidgetItem("🖼️ 全部照片 (0)")
-        self.item_selected = QListWidgetItem("★ 推荐精选 (0)")
-        self.item_vetoed = QListWidgetItem("❌ 废片淘汰 (0)")
+        self.filter_list.setFixedHeight(100)
+        self.item_all = QListWidgetItem("🖼️ 全部连拍组 (0)")
+        self.item_selected = QListWidgetItem("★ 仅看精选")
+        self.item_vetoed = QListWidgetItem("❌ 仅看淘汰废片")
         self.filter_list.addItem(self.item_all)
         self.filter_list.addItem(self.item_selected)
         self.filter_list.addItem(self.item_vetoed)
@@ -244,7 +329,6 @@ class MainWindow(QMainWindow):
         self.filter_list.currentRowChanged.connect(self._on_filter_changed)
         sidebar_layout.addWidget(self.filter_list)
 
-        # 连拍分组列表
         group_header = QLabel("<b>连拍动作组 (Bursts)</b>")
         group_header.setStyleSheet("color: #94a3b8; font-size: 11px;")
         sidebar_layout.addWidget(group_header)
@@ -255,95 +339,30 @@ class MainWindow(QMainWindow):
 
         self.workstation.addWidget(sidebar)
 
-        # 2.2 右侧核心主画布 (垂直两区: 上特写 + 下全景)
-        right_panel = QWidget()
-        right_layout = QVBoxLayout(right_panel)
-        right_layout.setContentsMargins(10, 10, 10, 10)
-        right_layout.setSpacing(10)
-
-        # 上方: 200% 人脸/眼神微表情特写横向滑条
-        self.face_strip = FaceStripWidget()
-        self.face_strip.selection_changed.connect(self._on_item_toggle_requested)
-        right_layout.addWidget(self.face_strip)
-
-        # 下方: 全景并排对比视图 (Loupe Grid)
+        # 右侧主对比画布 (Loupe Survey View)
         self.comp_view = GroupComparisonWidget()
         self.comp_view.item_selection_toggled.connect(self._on_item_toggle_requested)
-        right_layout.addWidget(self.comp_view, 1)
+        self.workstation.addWidget(self.comp_view)
 
-        self.workstation.addWidget(right_panel)
-        self.workstation.setSizes([280, 1160])
-        self.stack.addWidget(self.workstation)
+        self.workstation.setSizes([240, 1200])
 
-        # 默认展示空状态
-        self.stack.setCurrentIndex(0)
-        self.setCentralWidget(self.stack)
-
-        # 3. 底部专业控制台 (唯一下拉框与全局动作收口于此)
-        self._init_bottom_console()
-
-    def _init_bottom_console(self):
-        """底部一体化操作与状态控制台 (杜绝任何重复)"""
-        console = QFrame()
-        console.setStyleSheet("""
-            QFrame {
-                background-color: #1a1c21;
-                border-top: 1px solid #2d3039;
-                padding: 6px 14px;
-            }
-        """)
-        layout = QHBoxLayout(console)
-        layout.setContentsMargins(6, 6, 6, 6)
-        layout.setSpacing(14)
-
-        # 键盘快捷键提示
-        self.lbl_shortcuts = QLabel("⌨ 快捷键: [1~9] 切换精选  |  [←/→] 切换组")
-        self.lbl_shortcuts.setStyleSheet("color: #64748b; font-size: 11px;")
-        layout.addWidget(self.lbl_shortcuts)
-
-        # 中间实时状态与进度提示
-        self.lbl_status = QLabel("请导入包含相机照片的文件夹")
-        self.lbl_status.setStyleSheet("color: #cbd5e1; font-weight: 500; font-size: 12px;")
-        layout.addWidget(self.lbl_status, 1)
-
-        # 平滑进度条
-        self.progress_bar = QProgressBar()
-        self.progress_bar.setFixedWidth(200)
-        self.progress_bar.setFixedHeight(18)
-        self.progress_bar.setVisible(False)
-        layout.addWidget(self.progress_bar)
-
-        # 唯一的保留策略下拉框
-        layout.addWidget(QLabel("每组保留:"))
-        self.cb_keep = QComboBox()
-        self.cb_keep.addItems(["1 张 (最佳Top 1)", "2 张 (优选Top 2)", "动态分差 (分差<3%同时保留)"])
-        self.cb_keep.setFixedWidth(200)
-        self.cb_keep.currentIndexChanged.connect(self._on_keep_policy_changed)
-        layout.addWidget(self.cb_keep)
-
-        # 核心启动分析大按钮
-        self.btn_analyze = QPushButton("⚡ 开始智能选片")
-        self.btn_analyze.setEnabled(False)
-        self.btn_analyze.clicked.connect(self._on_start_analysis)
-        layout.addWidget(self.btn_analyze)
-
-        # 核心一键分流大按钮
-        self.btn_dispatch = QPushButton("🚀 一键分流到 _精选")
-        self.btn_dispatch.setObjectName("action_btn")
-        self.btn_dispatch.setEnabled(False)
-        self.btn_dispatch.clicked.connect(self._on_dispatch)
-        layout.addWidget(self.btn_dispatch)
-
-        # 撤回分流按钮
-        self.btn_undo = QPushButton("↩ 撤回")
-        self.btn_undo.setEnabled(False)
-        self.btn_undo.clicked.connect(self._on_undo)
-        layout.addWidget(self.btn_undo)
-
-        # 设置底部状态栏承载
+    def _init_statusbar(self):
+        """极简底部状态与快捷键提示栏"""
         status_bar = QStatusBar()
         status_bar.setSizeGripEnabled(False)
-        status_bar.addWidget(console, 1)
+
+        shortcuts = QLabel("⌨ 快捷键: [1~9] 设为精选  |  [↑/↓] 切换连拍组  |  [Ctrl+Z] 撤销  |  原片与RAW安全受保护")
+        shortcuts.setStyleSheet("color: #64748b; font-size: 11px; padding-left: 10px;")
+        status_bar.addWidget(shortcuts)
+
+        spacer = QWidget()
+        spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        status_bar.addWidget(spacer, 1)
+
+        self.lbl_status = QLabel("就绪")
+        self.lbl_status.setStyleSheet("color: #cbd5e1; font-size: 12px; padding-right: 12px;")
+        status_bar.addPermanentWidget(self.lbl_status)
+
         self.setStatusBar(status_bar)
 
     # 拖拽目录支持
@@ -363,14 +382,20 @@ class MainWindow(QMainWindow):
         if folder:
             self._load_folder(Path(folder))
 
+    def _on_back_to_setup(self):
+        """返回相册配置页或打开新相册"""
+        if self.current_folder:
+            self.stack.setCurrentIndex(0)
+        else:
+            self._on_browse_folder()
+
     def _load_folder(self, folder: Path):
-        """采用异步线程极速扫描网络/本地相册目录"""
+        """极速扫描目录，完成后展示就绪配置卡片"""
         self.current_folder = folder
-        self.lbl_path.setText(f"📁 {self.current_folder.resolve()}")
+        self.lbl_album_title.setText(f"📁 {self.current_folder.name}")
         self.lbl_status.setText("正在极速索引相册目录...")
-        self.btn_analyze.setEnabled(False)
-        self.progress_bar.setVisible(True)
-        self.progress_bar.setValue(10)
+        self.setup_view.set_analyzing(True, "正在扫描照片与配对 RAW 原片...", 10)
+        self.stack.setCurrentIndex(0)
 
         self.scan_worker = FolderScanWorker(folder)
         self.scan_worker.finished_scan.connect(self._on_scan_finished)
@@ -379,55 +404,34 @@ class MainWindow(QMainWindow):
 
     @Slot(list, str)
     def _on_scan_finished(self, items: List[ImageItem], raw_exts_str: str):
-        self.progress_bar.setVisible(False)
         if not items:
             QMessageBox.warning(self, "提示", f"在目录中未发现任何 JPG/JPEG 照片：\n{self.current_folder}")
-            self.lbl_status.setText("相册中未发现 JPG 照片，请重新选择。")
+            self.setup_view.show_empty()
+            self.lbl_status.setText("未发现照片，请重新选择。")
             return
 
         self.items = items
-        self.btn_analyze.setEnabled(True)
+        self.groups = []  # 严禁在未分析前捏造任何伪连拍组
         raw_count = sum(1 for it in items if it.raw_path is not None)
 
-        # 直接切换进入三区工作台
-        self.stack.setCurrentIndex(1)
-
-        # 初始化过滤器标签
-        self.item_all.setText(f"🖼️ 全部照片 ({len(items)})")
-        self.item_selected.setText(f"★ 推荐精选 (0)")
-        self.item_vetoed.setText(f"❌ 废片淘汰 (0)")
-
-        # 临时将整套照片放入一个伪初始组展示
-        init_group = BurstGroup(group_id="ALL", items=items[:20])
-        self.groups = [init_group]
-        self._refresh_group_list()
-        self.group_list.setCurrentRow(0)
-
-        ext_info = f" | 配对 RAW: {raw_count} 份 ({raw_exts_str})" if raw_count else ""
-        self.lbl_status.setText(
-            f"已就绪：发现 {len(items)} 张照片{ext_info}。点击右下方【⚡ 开始智能选片】执行人脸质检。"
-        )
+        # 停留在配置页，展示真实相册统计与保留策略
+        self.setup_view.show_ready(self.current_folder, len(items), raw_count, raw_exts_str)
+        self.lbl_status.setText(f"已发现 {len(items)} 张照片。请选择保留策略并点击【开始智能选片】。")
 
     @Slot(str)
     def _on_scan_error(self, err_msg: str):
-        self.progress_bar.setVisible(False)
+        self.setup_view.show_empty()
         QMessageBox.critical(self, "读取失败", f"扫描照片目录失败: {err_msg}")
         self.lbl_status.setText("扫描失败，请重试。")
 
-    def _on_start_analysis(self):
+    def _on_start_analysis(self, keep_mode: int, dynamic_keep: bool):
+        """启动后台智能选片流水线"""
         if not self.items:
             return
 
-        idx = self.cb_keep.currentIndex()
-        keep_mode = 1 if idx == 0 else (2 if idx == 1 else 1)
-        dynamic_keep = (idx == 2)
-
-        self.btn_analyze.setEnabled(False)
+        self.setup_view.set_analyzing(True, "正在准备分析流水线...", 5)
         self.btn_dispatch.setEnabled(False)
-        self.progress_bar.setVisible(True)
-        self.progress_bar.setValue(0)
 
-        # 启动后台平滑分析线程
         self.worker = AnalysisWorker(
             items=self.items,
             keep_mode=keep_mode,
@@ -441,38 +445,40 @@ class MainWindow(QMainWindow):
 
     @Slot(int, int, str)
     def _on_analysis_progress(self, current: int, total: int, desc: str):
-        self.progress_bar.setValue(current)
+        self.setup_view.set_analyzing(True, desc, current)
         self.lbl_status.setText(desc)
 
     @Slot(list, list)
     def _on_analysis_finished(self, items: List[ImageItem], groups: List[BurstGroup]):
         self.items = items
         self.groups = groups
-        self.btn_analyze.setEnabled(True)
-        self.btn_dispatch.setEnabled(True)
-        self.progress_bar.setVisible(False)
+        self.setup_view.set_analyzing(False)
 
-        # 更新快速过滤器统计
+        # 切换进入专业审核工作台
+        self.stack.setCurrentIndex(1)
+        self.btn_dispatch.setEnabled(True)
+
+        # 刷新统计标签
         total_selected = sum(1 for it in items if it.is_selected)
         total_vetoed = sum(1 for it in items if it.is_vetoed)
-        self.item_all.setText(f"🖼️ 全部照片 ({len(items)})")
-        self.item_selected.setText(f"★ 推荐精选 ({total_selected})")
-        self.item_vetoed.setText(f"❌ 废片淘汰 ({total_vetoed})")
+        self.badge_all.setText(f"全部: {len(items)}")
+        self.badge_selected.setText(f"★ 精选: {total_selected}")
+        self.badge_vetoed.setText(f"❌ 淘汰: {total_vetoed}")
 
-        # 刷新侧边栏组列表
+        # 刷新侧边栏
+        self.item_all.setText(f"🖼️ 全部连拍组 ({len(groups)})")
         self._refresh_group_list()
         if groups:
             self.group_list.setCurrentRow(0)
 
         total_raw = sum(1 for it in items if it.is_selected and it.raw_path)
         self.lbl_status.setText(
-            f"✅ 选片完毕！共 {len(items)} 张 | 识别出 {len(groups)} 组连拍 | 推荐精选 {total_selected} 张 (含 {total_raw} 组配对RAW)"
+            f"✅ 选片完毕！{len(groups)} 组连拍 | 推荐精选 {total_selected} 张 (含 {total_raw} 份配对RAW)"
         )
 
     @Slot(str)
     def _on_analysis_error(self, err_msg: str):
-        self.btn_analyze.setEnabled(True)
-        self.progress_bar.setVisible(False)
+        self.setup_view.set_analyzing(False)
         QMessageBox.critical(self, "错误", err_msg)
         self.lbl_status.setText(f"处理失败: {err_msg}")
 
@@ -481,13 +487,13 @@ class MainWindow(QMainWindow):
         self.group_list.clear()
         for idx, g in enumerate(self.groups, start=1):
             sel_cnt = len(g.selected_items)
-            item_text = f"组 {idx:02d} ({g.count}张)  ★ 已选 {sel_cnt}"
+            item_text = f"连拍组 {idx:02d} ({g.count}张)  ★ {sel_cnt}"
             lw_item = QListWidgetItem(item_text)
             self.group_list.addItem(lw_item)
 
     def _on_filter_changed(self, row: int):
-        """快速分类筛选切换"""
-        if row == 0:  # 全部
+        """快速分类筛选"""
+        if row == 0:  # 全部连拍组
             self.current_filter_mode = "all"
             self._refresh_group_list()
             if self.groups:
@@ -496,49 +502,22 @@ class MainWindow(QMainWindow):
             self.current_filter_mode = "selected"
             selected_items = [it for it in self.items if it.is_selected]
             self.active_group = BurstGroup(group_id="SELECTED", items=selected_items)
-            self.face_strip.load_group(self.active_group)
             self.comp_view.load_group(self.active_group)
         elif row == 2:  # 仅看淘汰废片
             self.current_filter_mode = "vetoed"
             vetoed_items = [it for it in self.items if it.is_vetoed]
             self.active_group = BurstGroup(group_id="VETOED", items=vetoed_items)
-            self.face_strip.load_group(self.active_group)
             self.comp_view.load_group(self.active_group)
 
     def _on_group_selected(self, row: int):
         if 0 <= row < len(self.groups):
             self.active_group = self.groups[row]
-            self.face_strip.load_group(self.active_group)
             self.comp_view.load_group(self.active_group)
-
-    def _on_keep_policy_changed(self, idx: int):
-        """底部下拉框动态切换保留数量"""
-        if not self.groups or len(self.groups) <= 1:
-            return
-
-        keep_mode = 1 if idx == 0 else (2 if idx == 1 else 1)
-        dynamic_keep = (idx == 2)
-
-        ranker = PhotoRanker(
-            weights=self.learner.preference.weights,
-            default_keep_count=keep_mode,
-            dynamic_margin_ratio=0.03
-        )
-        for g in self.groups:
-            ranker.rank_group(g, keep_count=keep_mode, dynamic_keep=dynamic_keep)
-
-        # 刷新视图
-        if self.active_group:
-            self.face_strip.load_group(self.active_group)
-            self.comp_view.load_group(self.active_group)
-        self._refresh_group_list()
-
-        # 刷新分类计数
-        total_selected = sum(1 for it in self.items if it.is_selected)
-        self.item_selected.setText(f"★ 推荐精选 ({total_selected})")
+            sel_cnt = len(self.active_group.selected_items)
+            self.lbl_status.setText(f"当前连拍组: 组 {row + 1} (共 {self.active_group.count} 张，已精选 {sel_cnt} 张)")
 
     def _on_item_toggle_requested(self, stem: str):
-        """用户点击或快捷键切换了某张照片的选择状态"""
+        """用户点击或按快捷键切换精选状态"""
         if not self.active_group:
             return
 
@@ -560,21 +539,22 @@ class MainWindow(QMainWindow):
             ok, explanation = self.learner.learn_from_correction(original_ai_pick, target_item)
             self.lbl_status.setText(f"💡 {explanation}")
 
-        self.face_strip.load_group(self.active_group)
         self.comp_view.load_group(self.active_group)
 
         curr_row = self.group_list.currentRow()
         if 0 <= curr_row < self.group_list.count():
             sel_cnt = len(self.active_group.selected_items)
             self.group_list.item(curr_row).setText(
-                f"组 {curr_row + 1:02d} ({self.active_group.count}张)  ★ 已选 {sel_cnt}"
+                f"连拍组 {curr_row + 1:02d} ({self.active_group.count}张)  ★ {sel_cnt}"
             )
 
         total_selected = sum(1 for it in self.items if it.is_selected)
-        self.item_selected.setText(f"★ 推荐精选 ({total_selected})")
+        total_vetoed = sum(1 for it in self.items if it.is_vetoed)
+        self.badge_selected.setText(f"★ 精选: {total_selected}")
+        self.badge_vetoed.setText(f"❌ 淘汰: {total_vetoed}")
 
     def _on_dispatch(self):
-        """执行一键安全分流"""
+        """一键安全分流"""
         if not self.items:
             return
 
@@ -607,7 +587,7 @@ class MainWindow(QMainWindow):
                     f"已成功归档至：\n{dest_dir}\n\n"
                     f"共归档精选 JPG: {jpg_cnt} 张\n"
                     f"联动归档同名 RAW: {raw_cnt} 份\n\n"
-                    f"如需还原，可直接点击底部的【撤回】按钮。"
+                    f"如需还原，可直接点击顶部的【撤回】按钮。"
                 )
                 self.lbl_status.setText(f"归档成功！{jpg_cnt} 张 JPG 与 {raw_cnt} 份 RAW 已移入 _精选。")
             except Exception as e:
@@ -640,13 +620,16 @@ class MainWindow(QMainWindow):
         if Qt.Key_1 <= event.key() <= Qt.Key_9:
             num = event.key() - Qt.Key_0
             self.comp_view.trigger_shortcut(num)
-        elif event.key() == Qt.Key_Left:
+        elif event.key() in (Qt.Key_Left, Qt.Key_Up):
             curr = self.group_list.currentRow()
             if curr > 0:
                 self.group_list.setCurrentRow(curr - 1)
-        elif event.key() == Qt.Key_Right:
+        elif event.key() in (Qt.Key_Right, Qt.Key_Down):
             curr = self.group_list.currentRow()
             if curr < self.group_list.count() - 1:
                 self.group_list.setCurrentRow(curr + 1)
+        elif event.key() == Qt.Key_Z and (event.modifiers() & Qt.ControlModifier):
+            if self.btn_undo.isEnabled():
+                self._on_undo()
         else:
             super().keyPressEvent(event)

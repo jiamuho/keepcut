@@ -1,11 +1,12 @@
 """
-单元测试：GUI 主窗口及组件无头渲染与信号交互测试
+单元测试：GUI 主窗口及商业级线性工作流状态机测试
 """
 
-import sys
+from pathlib import Path
 import pytest
 from PySide6.QtWidgets import QApplication
 
+from core.data_models import ImageItem, BurstGroup
 from ui.main_window import MainWindow
 
 
@@ -23,6 +24,38 @@ def test_main_window_instantiation(qapp):
     window = MainWindow()
     assert window.windowTitle().startswith("眸选 (Glint)")
     assert window.group_list is not None
-    assert window.face_strip is not None
     assert window.comp_view is not None
     assert window.btn_dispatch.isEnabled() is False  # 初始未分析时分流按钮禁用
+    assert window.stack.currentIndex() == 0          # 初始必须停留在配置引导页
+
+
+def test_commercial_state_transitions(qapp, tmp_path):
+    """测试商业级三步流状态机切换：扫描就绪 -> 分析完成切入工作台"""
+    window = MainWindow()
+
+    # 1. 模拟扫描完成 5 张照片
+    mock_items = [
+        ImageItem(stem=f"IMG_{i:04d}", jpg_path=tmp_path / f"IMG_{i:04d}.jpg")
+        for i in range(5)
+    ]
+    window._on_scan_finished(mock_items, ".RW2")
+
+    # 验证：扫描完成后绝不提前捏造连拍组，且停留在引导配置页 (Index 0)
+    assert window.stack.currentIndex() == 0
+    assert len(window.groups) == 0
+    assert len(window.items) == 5
+    assert window.btn_dispatch.isEnabled() is False
+
+    # 2. 模拟分析完成
+    group1 = BurstGroup(group_id="G01", items=mock_items[:3])
+    group2 = BurstGroup(group_id="G02", items=mock_items[3:])
+    mock_items[0].is_selected = True
+
+    window._on_analysis_finished(mock_items, [group1, group2])
+
+    # 验证：分析完成后自动切入工作台 (Index 1) 并启用分流
+    assert window.stack.currentIndex() == 1
+    assert len(window.groups) == 2
+    assert window.btn_dispatch.isEnabled() is True
+    assert window.group_list.count() == 2
+    assert "连拍组 01" in window.group_list.item(0).text()
