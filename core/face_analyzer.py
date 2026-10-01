@@ -30,7 +30,7 @@ class FaceAnalyzer:
         model_path: Optional[str | Path] = None,
         score_threshold: float = 0.35,
         nms_threshold: float = 0.3,
-        sharpness_threshold: float = 25.0,
+        sharpness_threshold: float = 75.0,
         blink_threshold: float = 0.35,
     ):
         """
@@ -159,8 +159,13 @@ class FaceAnalyzer:
 
         # 综合置信度与有效面积选取主体人脸：置信度平方权重，彻底压制大面积但低置信度的树冠/背景噪点
         def _face_priority_score(face: FaceMetric) -> float:
-            area = max(0.0, float((face.bbox[2] - face.bbox[0]) * (face.bbox[3] - face.bbox[1])))
-            return float((face.confidence ** 2) * math.sqrt(area))
+            bw = max(1.0, float(face.bbox[2] - face.bbox[0]))
+            bh = max(1.0, float(face.bbox[3] - face.bbox[1]))
+            area = max(0.0, float(bw * bh))
+            aspect = bh / bw
+            # 低置信度异常长宽比 (非正常人脸长宽比) 惩罚，防止低置信度超大背景噪点框误选
+            aspect_penalty = 0.2 if (face.confidence < 0.50 and (aspect > 1.8 or aspect < 0.55)) else 1.0
+            return float((face.confidence ** 2) * math.sqrt(area) * aspect_penalty)
 
         primary = max(candidate_pool, key=_face_priority_score)
         
@@ -176,14 +181,14 @@ class FaceAnalyzer:
         if primary.is_back_view:
             item.is_back_view = True
 
-        # 4. 双层漏斗硬门槛检票 (背影人像豁免闭眼淘汰，仅检验主体焦点)
+        # 4. 双层漏斗硬门槛检票：清晰度为物理基石，优先判定焦点；背影人像豁免闭眼淘汰，仅检验主体焦点
         if not primary.is_back_view:
-            if primary.is_blinking and not primary.is_smiling_eye:
-                item.is_vetoed = True
-                item.veto_reason = "闭眼或眨眼中途"
-            elif primary.is_defocused:
+            if primary.is_defocused:
                 item.is_vetoed = True
                 item.veto_reason = "眼部焦点脱焦模糊"
+            elif primary.is_blinking and not primary.is_smiling_eye:
+                item.is_vetoed = True
+                item.veto_reason = "闭眼或眨眼中途"
         else:
             if primary.is_defocused:
                 item.is_vetoed = True
@@ -259,11 +264,11 @@ class FaceAnalyzer:
         skin_ratio = float(np.mean(skin_mask))
         dark_ratio = float(np.mean(y < 50))
 
-        # 低置信度候选框：若大量深色毛发且极少皮肤，或五官几何坍缩，或姿态角过大，判定为背影
+        # 低置信度候选框：若大量深色毛发且极少皮肤，或五官几何坍缩，或姿态角过大且无皮肤，判定为背影
         if face.confidence < 0.55:
             if dark_ratio > 0.50 and skin_ratio < 0.18:
                 return True
-            if geom_ratio < 0.30 or abs(face.yaw) > 50.0:
+            if (geom_ratio < 0.30 or abs(face.yaw) > 50.0) and skin_ratio < 0.18:
                 return True
         else:
             if dark_ratio > 0.70 and skin_ratio < 0.08:
@@ -314,9 +319,10 @@ class FaceAnalyzer:
         if interocular < 5.0:
             return
 
-        # 1. 眼睛区域裁剪与清晰度/开合度计算
-        r_sharpness, r_open = self._eval_single_eye(orig_img, r_eye, interocular, w, h)
-        l_sharpness, l_open = self._eval_single_eye(orig_img, l_eye, interocular, w, h)
+        # 1. 眼睛区域裁剪与清晰度/开合度计算 (根据侧脸偏航角自适应单侧巩膜判定)
+        is_profile = abs(face.yaw) > 35.0
+        r_sharpness, r_open = self._eval_single_eye(orig_img, r_eye, interocular, w, h, is_profile=is_profile)
+        l_sharpness, l_open = self._eval_single_eye(orig_img, l_eye, interocular, w, h, is_profile=is_profile)
 
         # 眼部清晰度取较清晰的一只眼 (考虑侧脸光圈景深)
         face.sharpness = max(r_sharpness, l_sharpness)
@@ -370,7 +376,8 @@ class FaceAnalyzer:
         center: np.ndarray,
         interocular: float,
         max_w: int,
-        max_h: int
+        max_h: int,
+        is_profile: bool = False,
     ) -> Tuple[float, float]:
         """计算单只眼睛的锐度与开闭度 (结合巩膜眼白对比度与瞳孔长宽比)"""
         cx, cy = int(center[0]), int(center[1])
@@ -406,7 +413,11 @@ class FaceAnalyzer:
             iris_min = float(np.min(col_means[max(0, c_center - delta_x) : min(pw, c_center + delta_x + 1)]))
             left_max = float(np.max(col_means[:max(1, c_center - delta_x)]))
             right_max = float(np.max(col_means[min(pw - 1, c_center + delta_x):]))
-            sclera_depth = min(left_max - iris_min, right_max - iris_min)
+            if is_profile:
+                # 侧脸视角下，内侧巩膜常被鼻梁遮挡，只要外侧呈现高反差眼白即为睁眼
+                sclera_depth = max(left_max - iris_min, right_max - iris_min)
+            else:
+                sclera_depth = min(left_max - iris_min, right_max - iris_min)
         else:
             sclera_depth = 0.0
 

@@ -4,6 +4,7 @@
 实现既能智能合并连续微表情与微动作，又绝不误伤不同景别与不同动作姿态的商业级精准聚类。
 """
 
+import math
 from datetime import datetime
 from pathlib import Path
 from typing import List, Optional, Dict, Any
@@ -40,13 +41,13 @@ CLUSTER_PRESETS: Dict[str, Dict[str, Any]] = {
     "aggressive": {
         "name": "深度去重 (激进)",
         "desc": "强力缩减总组数，同机位同动作深度折叠，只保送最顶尖精品成片",
-        "time_threshold_seconds": 20.0,
-        "max_group_duration_seconds": 75.0,
-        "dhash_distance_threshold": 26,
-        "dhash_anchor_threshold": 30,
-        "max_yaw_delta": 55.0,
+        "time_threshold_seconds": 30.0,
+        "max_group_duration_seconds": 120.0,
+        "dhash_distance_threshold": 28,
+        "dhash_anchor_threshold": 32,
+        "max_yaw_delta": 50.0,
         "max_pitch_delta": 40.0,
-        "max_scale_ratio": 3.5,
+        "max_scale_ratio": 3.8,
     },
 }
 
@@ -145,6 +146,14 @@ class BurstCluster:
             a1 = (f1.bbox[2] - f1.bbox[0]) * (f1.bbox[3] - f1.bbox[1])
             a2 = (f2.bbox[2] - f2.bbox[0]) * (f2.bbox[3] - f2.bbox[1])
             if a1 > 0 and a2 > 0:
+                # 若两框中心位置跨度巨大且其中之一面积极小，属于路人/背景噪点误检而非主体景别缩放
+                c1_x = (f1.bbox[0] + f1.bbox[2]) * 0.5
+                c1_y = (f1.bbox[1] + f1.bbox[3]) * 0.5
+                c2_x = (f2.bbox[0] + f2.bbox[2]) * 0.5
+                c2_y = (f2.bbox[1] + f2.bbox[3]) * 0.5
+                dist_center = math.hypot(c1_x - c2_x, c1_y - c2_y)
+                if min(a1, a2) < 15000 and dist_center > 600.0:
+                    return True
                 scale_ratio = max(a1, a2) / min(a1, a2)
                 if scale_ratio > max_ratio:
                     return False
@@ -162,8 +171,14 @@ class BurstCluster:
         if f1 is not None and f2 is not None:
             dyaw = abs(f1.yaw - f2.yaw)
             dpitch = abs(f1.pitch - f2.pitch)
-            if dyaw > max_yaw or dpitch > max_pitch:
-                return False
+            # 侧脸视角下，由于 5 关键点共线，cv2.solvePnP 俯仰角容易产生欧拉角奇点跳跃 (Gimbal Flip)
+            # 若两人脸朝向同一侧侧脸，大幅放宽俯仰角容差，避免同机位同方向侧脸连拍被误拆分
+            if (abs(f1.yaw) > 35.0 or abs(f2.yaw) > 35.0) and (f1.yaw * f2.yaw > 0):
+                if dyaw > max_yaw or dpitch > max_pitch * 2.5:
+                    return False
+            else:
+                if dyaw > max_yaw or dpitch > max_pitch:
+                    return False
         return True
 
     def cluster(self, items: List[ImageItem]) -> List[BurstGroup]:

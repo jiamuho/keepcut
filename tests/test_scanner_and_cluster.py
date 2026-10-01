@@ -216,3 +216,44 @@ def test_burst_cluster_hard_invariants():
     groups_pose = cluster.cluster([it_pose1, it_pose2])
     assert len(groups_pose) == 2, "大幅度转头换动作不可合并"
 
+
+def test_side_profile_gimbal_flip_cluster_merge():
+    """测试同侧侧脸拍摄时，即使 solvePnP 产生欧拉角俯仰跳跃 (Gimbal Flip) 也智能合并为 1 组"""
+    base_time = datetime(2026, 10, 1, 16, 30, 50)
+    it1 = ImageItem(stem="P1053275", jpg_path=Path("P1053275.jpg"))
+    it1.exif.capture_time = base_time
+    it1.dhash = hex(10)
+    it1.primary_face = FaceMetric(bbox=[2000, 2000, 2500, 2700], yaw=-63.0, pitch=4.0)
+
+    it2 = ImageItem(stem="P1053276", jpg_path=Path("P1053276.jpg"))
+    it2.exif.capture_time = base_time
+    it2.dhash = hex(11)  # 汉明距离 1
+    it2.primary_face = FaceMetric(bbox=[2000, 2000, 2500, 2700], yaw=-82.0, pitch=-65.0)  # PnP 奇点导致 Pitch 跳变 69 度
+
+    cluster = BurstCluster(mode="standard")
+    groups = cluster.cluster([it1, it2])
+    assert len(groups) == 1, "同侧侧脸同一秒连拍必须合并为 1 组"
+    assert groups[0].count == 2
+
+
+def test_passerby_scale_guard_cluster_merge():
+    """测试当照片中误选中远景路人小人脸时，景别硬门禁识别出坐标跨度与面积特征，不误割裂连拍"""
+    base_time = datetime(2026, 10, 1, 16, 35, 0)
+    # 第一张检测到前景模特
+    it1 = ImageItem(stem="M_01", jpg_path=Path("M_01.jpg"))
+    it1.exif.capture_time = base_time
+    it1.dhash = hex(10)
+    it1.primary_face = FaceMetric(bbox=[2500, 3700, 2700, 3950])  # 主体人脸，面积约 50000
+
+    # 第二张主体微侧漏检，仅检出画面极左侧远景路人
+    it2 = ImageItem(stem="M_02", jpg_path=Path("M_02.jpg"))
+    it2.exif.capture_time = base_time + timedelta(seconds=0.8)
+    it2.dhash = hex(12)  # 背景几乎一致
+    it2.primary_face = FaceMetric(bbox=[1200, 4000, 1260, 4080])  # 远景路人，面积仅 4800，横坐标偏离 1300px
+
+    cluster = BurstCluster(mode="standard")
+    groups = cluster.cluster([it1, it2])
+    assert len(groups) == 1, "远景路人噪点不应割裂连续连拍"
+    assert groups[0].count == 2
+
+

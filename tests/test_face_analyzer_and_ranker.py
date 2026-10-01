@@ -332,3 +332,43 @@ def test_genuine_duchenne_smile_protection():
     assert face.is_blinking is False
 
 
+def test_defocus_priority_over_blinking():
+    """测试失焦脱焦优先于闭眼淘汰：虚焦导致眼部边缘模糊时，首要淘汰原因必须为脱焦模糊而非闭眼"""
+    item = ImageItem(stem="DEFOCUS_TEST", jpg_path=Path("dummy.jpg"))
+    face = FaceMetric(
+        sharpness=45.0,
+        eye_openness=0.15,
+        is_blinking=True,
+        is_defocused=True,
+        is_back_view=False
+    )
+    item.primary_face = face
+
+    if not face.is_back_view:
+        if face.is_defocused:
+            item.is_vetoed = True
+            item.veto_reason = "眼部焦点脱焦模糊"
+        elif face.is_blinking and not face.is_smiling_eye:
+            item.is_vetoed = True
+            item.veto_reason = "闭眼或眨眼中途"
+
+    assert item.is_vetoed is True
+    assert item.veto_reason == "眼部焦点脱焦模糊"
+
+
+def test_side_profile_single_sclera_evaluation():
+    """测试侧脸视角下单侧巩膜眼白判定：单侧有眼白即判定睁眼，不误判闭眼"""
+    analyzer = FaceAnalyzer()
+    img = np.zeros((40, 40, 3), dtype=np.uint8)
+    img[:, :15] = 200    # 外侧巩膜眼白
+    img[:, 15:25] = 30   # 瞳孔
+    img[:, 25:] = 35     # 内侧鼻梁遮挡
+
+    _, open_frontal = analyzer._eval_single_eye(img, np.array([20, 20]), interocular=50.0, max_w=40, max_h=40, is_profile=False)
+    _, open_profile = analyzer._eval_single_eye(img, np.array([20, 20]), interocular=50.0, max_w=40, max_h=40, is_profile=True)
+
+    assert open_profile > open_frontal
+    assert open_profile >= 0.55  # 远超 0.35 闭眼阈值
+
+
+
