@@ -1,0 +1,280 @@
+"""
+人脸检测、关键点定位与多维质量评估引擎 (Face Analyzer & Quality Evaluator)
+基于 OpenCV YuNet 深度学习模型，针对单人写真进行毫秒级眼部开合、焦点锐度与表情质检
+"""
+
+import math
+from pathlib import Path
+from typing import List, Optional, Tuple
+import cv2
+import numpy as np
+
+from core.data_models import FaceMetric, ImageItem
+
+
+class FaceAnalyzer:
+    """人脸与画质多维质检器"""
+
+    # 3D 通用人脸基准模型 (用于 5 点 PnP 头部姿态解算)
+    _MODEL_POINTS_3D = np.array([
+        [-30.0, 30.0, -30.0],   # 右眼 (图像视角左侧)
+        [30.0, 30.0, -30.0],    # 左眼 (图像视角右侧)
+        [0.0, 0.0, 0.0],        # 鼻尖
+        [-25.0, -40.0, -20.0],  # 右嘴角
+        [25.0, -40.0, -20.0]    # 左嘴角
+    ], dtype=np.float64)
+
+    def __init__(
+        self,
+        model_path: Optional[str | Path] = None,
+        score_threshold: float = 0.6,
+        nms_threshold: float = 0.3,
+        sharpness_threshold: float = 25.0,
+        blink_threshold: float = 0.35,
+    ):
+        """
+        :param model_path: YuNet ONNX 模型路径
+        :param score_threshold: 人脸置信度阈值
+        :param nms_threshold: 非极大值抑制阈值
+        :param sharpness_threshold: 人眼区域拉普拉斯方差脱焦下限阈值
+        :param blink_threshold: 眼睛开合度下限阈值 (低于此值判定为闭眼)
+        """
+        if model_path is None:
+            model_path = Path(__file__).resolve().parent.parent / "assets" / "models" / "face_detection_yunet_2023mar.onnx"
+
+        self.model_path = Path(model_path)
+        self.score_threshold = score_threshold
+        self.nms_threshold = nms_threshold
+        self.sharpness_threshold = sharpness_threshold
+        self.blink_threshold = blink_threshold
+
+        self._detector: Optional[cv2.FaceDetectorYN] = None
+        self._init_detector()
+
+    def _init_detector(self):
+        """初始化 YuNet 检测器"""
+        if self.model_path.exists():
+            try:
+                # 初始设定默认输入尺寸为 640x640，推断时动态调整
+                self._detector = cv2.FaceDetectorYN.create(
+                    str(self.model_path),
+                    "",
+                    (640, 640),
+                    self.score_threshold,
+                    self.nms_threshold,
+                    5000
+                )
+            except Exception as e:
+                print(f"[FaceAnalyzer] 警告: 无法初始化 YuNet 检测器: {e}")
+                self._detector = None
+        else:
+            print(f"[FaceAnalyzer] 警告: 未找到模型文件: {self.model_path}")
+
+    def analyze_image(self, item: ImageItem) -> ImageItem:
+        """
+        全流程分析单张照片的主体人脸质量与画质，并将结果回填至 item。
+        """
+        image_path = str(item.jpg_path)
+        img = cv2.imread(image_path)
+        if img is None:
+            item.is_vetoed = True
+            item.veto_reason = "无法读取图像文件"
+            return item
+
+        h, w = img.shape[:2]
+        
+        # 1. 缩放用于人脸检测 (长边限制在 1280px，保证速度)
+        scale = 1.0
+        max_dim = max(h, w)
+        if max_dim > 1280:
+            scale = 1280.0 / max_dim
+            detect_w = int(w * scale)
+            detect_h = int(h * scale)
+            small_img = cv2.resize(img, (detect_w, detect_h), interpolation=cv2.INTER_AREA)
+        else:
+            detect_w, detect_h = w, h
+            small_img = img
+
+        faces = self._detect_faces(small_img, detect_w, detect_h, scale)
+        item.faces = faces
+
+        if not faces:
+            # 单人写真未检测到人脸时，做全局锐度托底
+            gray = cv2.cvtColor(small_img, cv2.COLOR_BGR2GRAY)
+            global_sharpness = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+            if global_sharpness < self.sharpness_threshold * 0.5:
+                item.is_vetoed = True
+                item.veto_reason = "未检测到人脸且全图严重模糊"
+            item.primary_face = None
+            return item
+
+        # 2. 选取画面中最大的人脸作为主体人脸 (面积最大)
+        primary = max(faces, key=lambda f: (f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1]))
+        item.primary_face = primary
+
+        # 3. 提取主体人脸详细指标 (在原尺寸高清图上裁剪以准确评估眼部焦点)
+        self._evaluate_face_details(img, primary)
+
+        # 4. 双层漏斗硬门槛检票
+        if primary.is_blinking:
+            item.is_vetoed = True
+            item.veto_reason = "闭眼或半闭眼"
+        elif primary.is_defocused:
+            item.is_vetoed = True
+            item.veto_reason = "眼部焦点脱焦模糊"
+
+        return item
+
+    def _detect_faces(self, img: np.ndarray, det_w: int, det_h: int, scale: float) -> List[FaceMetric]:
+        """执行人脸检测并将坐标还原至原图尺度"""
+        if self._detector is None:
+            return []
+
+        self._detector.setInputSize((det_w, det_h))
+        _, detected = self._detector.detect(img)
+        if detected is None or len(detected) == 0:
+            return []
+
+        metrics: List[FaceMetric] = []
+        inv_scale = 1.0 / scale
+
+        for raw_face in detected:
+            x, y, bw, bh = raw_face[0:4] * inv_scale
+            conf = float(raw_face[14])
+
+            # 5 个关键点: 右眼, 左眼, 鼻尖, 右嘴角, 左嘴角
+            landmarks = (raw_face[4:14].reshape((5, 2)) * inv_scale).astype(np.float32)
+
+            metric = FaceMetric(
+                bbox=[int(x), int(y), int(x + bw), int(y + bh)],
+                confidence=conf,
+            )
+            # 临时挂载关键点用于后续详细分析
+            metric._landmarks = landmarks
+            metrics.append(metric)
+
+        return metrics
+
+    def _evaluate_face_details(self, orig_img: np.ndarray, face: FaceMetric):
+        """对主体人脸进行眼睛开合度、焦点锐度、姿态角与微笑微表情分析"""
+        landmarks = getattr(face, "_landmarks", None)
+        if landmarks is None or len(landmarks) < 5:
+            return
+
+        h, w = orig_img.shape[:2]
+        r_eye = landmarks[0]  # 右眼 (x, y)
+        l_eye = landmarks[1]  # 左眼 (x, y)
+        nose = landmarks[2]   # 鼻尖 (x, y)
+        r_mouth = landmarks[3] # 右嘴角 (x, y)
+        l_mouth = landmarks[4] # 左嘴角 (x, y)
+
+        # 两眼瞳孔距离
+        interocular = float(np.linalg.norm(l_eye - r_eye))
+        if interocular < 5.0:
+            return
+
+        # 1. 眼睛区域裁剪与清晰度/开合度计算
+        eye_box_w = int(interocular * 0.40)
+        eye_box_h = int(interocular * 0.30)
+
+        r_sharpness, r_open = self._eval_single_eye(orig_img, r_eye, eye_box_w, eye_box_h, w, h)
+        l_sharpness, l_open = self._eval_single_eye(orig_img, l_eye, eye_box_w, eye_box_h, w, h)
+
+        # 眼部清晰度取较清晰的一只眼 (考虑侧脸光圈景深)，或平均值
+        face.sharpness = max(r_sharpness, l_sharpness)
+        # 睁眼度必须两只眼都达标 (合体取最小值)
+        face.eye_openness = min(r_open, l_open)
+
+        # 闭眼与脱焦硬指标判定
+        face.is_blinking = face.eye_openness < self.blink_threshold
+        face.is_defocused = face.sharpness < self.sharpness_threshold
+
+        # 2. 头部姿态估计 (Yaw, Pitch, Roll)
+        yaw, pitch, roll = self._estimate_head_pose(landmarks, w, h)
+        face.yaw = yaw
+        face.pitch = pitch
+        face.roll = roll
+
+        # 3. 嘴角上扬与笑容指数 (Smile Intensity)
+        mouth_width = float(np.linalg.norm(l_mouth - r_mouth))
+        mouth_ratio = mouth_width / max(interocular, 1e-4)
+
+        # 嘴角向上相对鼻尖的距离投影
+        mouth_center_y = (r_mouth[1] + l_mouth[1]) * 0.5
+        mouth_lift = (nose[1] - mouth_center_y) / max(interocular, 1e-4)
+        
+        # 归一化笑容打分 (0.0 ~ 1.0)
+        raw_smile = (mouth_ratio - 0.70) * 2.0 + (mouth_lift + 0.6) * 1.5
+        face.smile_score = float(np.clip(raw_smile, 0.0, 1.0))
+
+    def _eval_single_eye(
+        self,
+        img: np.ndarray,
+        center: np.ndarray,
+        box_w: int,
+        box_h: int,
+        max_w: int,
+        max_h: int
+    ) -> Tuple[float, float]:
+        """计算单只眼睛的锐度与开闭度"""
+        cx, cy = int(center[0]), int(center[1])
+        x1 = max(0, cx - box_w // 2)
+        y1 = max(0, cy - box_h // 2)
+        x2 = min(max_w, cx + box_w // 2)
+        y2 = min(max_h, cy + box_h // 2)
+
+        if x2 <= x1 or y2 <= y1:
+            return 0.0, 1.0
+
+        patch = img[y1:y2, x1:x2]
+        gray_patch = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
+
+        # 1. 锐度：眼部拉普拉斯方差
+        sharpness = float(cv2.Laplacian(gray_patch, cv2.CV_64F).var())
+
+        # 2. 开合度：利用眼睛水平边缘与瞳孔暗区对比度
+        # 睁眼时眼裂产生显著的垂直灰度梯度 (黑眼球与白巩膜、眼睑明暗跳变)
+        sobel_y = cv2.Sobel(gray_patch, cv2.CV_64F, 0, 1, ksize=3)
+        vert_energy = float(np.mean(np.abs(sobel_y)))
+
+        # 中心黑眼珠暗度与边缘皮肤对比
+        ph, pw = gray_patch.shape
+        center_region = gray_patch[ph // 4 : 3 * ph // 4, pw // 4 : 3 * pw // 4]
+        min_center = float(np.percentile(center_region, 10))
+        border_brightness = float(np.percentile(gray_patch, 90))
+        contrast = max(0.0, (border_brightness - min_center) / (border_brightness + 1e-4))
+
+        # 综合量化睁眼度 (0.0 ~ 1.0)
+        open_metric = np.clip((vert_energy * 0.05 + contrast * 0.8), 0.0, 1.0)
+        return sharpness, float(open_metric)
+
+    def _estimate_head_pose(self, landmarks: np.ndarray, img_w: int, img_h: int) -> Tuple[float, float, float]:
+        """使用 5 点 PnP 算法估计头部旋转姿态角 (Yaw, Pitch, Roll)"""
+        focal_length = img_w
+        cam_matrix = np.array([
+            [focal_length, 0, img_w / 2.0],
+            [0, focal_length, img_h / 2.0],
+            [0, 0, 1.0]
+        ], dtype=np.float64)
+        dist_coeffs = np.zeros((4, 1), dtype=np.float64)
+
+        img_pts = landmarks.astype(np.float64)
+
+        try:
+            ok, rvec, _ = cv2.solvePnP(
+                self._MODEL_POINTS_3D,
+                img_pts,
+                cam_matrix,
+                dist_coeffs,
+                flags=cv2.SOLVEPNP_SQPNP
+            )
+            if not ok:
+                return 0.0, 0.0, 0.0
+
+            rot_mat, _ = cv2.Rodrigues(rvec)
+            proj_matrix = np.hstack((rot_mat, np.zeros((3, 1))))
+            _, _, _, _, _, _, euler = cv2.decomposeProjectionMatrix(proj_matrix)
+            pitch, yaw, roll = [float(a[0]) for a in euler]
+            return yaw, pitch, roll
+        except Exception:
+            return 0.0, 0.0, 0.0

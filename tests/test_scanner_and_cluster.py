@@ -1,0 +1,102 @@
+"""
+单元测试：文件扫描、RAW配对、EXIF解析与连拍聚类
+"""
+
+import tempfile
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+from PIL import Image
+import pytest
+
+from core.data_models import ImageItem
+from core.file_scanner import FileScanner
+from core.burst_cluster import BurstCluster
+from core.exif_parser import ExifParser
+
+
+@pytest.fixture
+def sample_photo_dir():
+    """创建一个包含测试 JPG 和各类相机 RAW 虚拟文件的临时目录"""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp_path = Path(tmpdir)
+
+        # 模拟松下相机拍摄的一组连拍: DSC01001 ~ DSC01004
+        # 配对格式包括: .RW2, .rw2, .NEF, .arw, 以及无 RAW 的纯 JPG
+        file_specs = [
+            ("DSC01001.JPG", "DSC01001.RW2"),  # 松下大写
+            ("DSC01002.jpg", "DSC01002.rw2"),  # 松下小写
+            ("DSC01003.JPG", "DSC01003.nef"),  # 尼康
+            ("DSC01004.JPEG", None),           # 无 RAW 的纯 JPG
+            ("DSC02001.jpg", "DSC02001.ARW"),  # 另一组非连拍单张
+        ]
+
+        for jpg_name, raw_name in file_specs:
+            # 创建真实有效的小尺寸图片
+            img = Image.new("RGB", (64, 64), color=(100, 150, 200))
+            img.save(tmp_path / jpg_name, "JPEG")
+            
+            if raw_name:
+                # 创设空的模拟 RAW 文件
+                (tmp_path / raw_name).write_bytes(b"MOCK_RAW_HEADER_DATA")
+
+        yield tmp_path
+
+
+def test_file_scanner_and_raw_pairing(sample_photo_dir):
+    """测试 JPG 扫描和多格式 RAW 大小写不敏感配对"""
+    items = FileScanner.scan_directory(sample_photo_dir)
+    assert len(items) == 5
+
+    item_dict = {it.stem.upper(): it for it in items}
+
+    # 验证配对
+    assert item_dict["DSC01001"].raw_path is not None
+    assert item_dict["DSC01001"].raw_path.suffix.upper() == ".RW2"
+
+    assert item_dict["DSC01002"].raw_path is not None
+    assert item_dict["DSC01002"].raw_path.suffix.lower() == ".rw2"
+
+    assert item_dict["DSC01003"].raw_path is not None
+    assert item_dict["DSC01003"].raw_path.suffix.lower() == ".nef"
+
+    assert item_dict["DSC01004"].raw_path is None  # 无 RAW
+
+    assert item_dict["DSC02001"].raw_path is not None
+    assert item_dict["DSC02001"].raw_path.suffix.upper() == ".ARW"
+
+
+def test_exif_fallback_on_mock_images(sample_photo_dir):
+    """测试缺少 EXIF 时的优雅容错降级"""
+    items = FileScanner.scan_directory(sample_photo_dir)
+    for it in items:
+        meta = ExifParser.parse(it.jpg_path)
+        assert meta.capture_time is not None  # 应回退到系统时间，不报错
+
+
+def test_burst_cluster(sample_photo_dir):
+    """测试连拍分组逻辑"""
+    items = FileScanner.scan_directory(sample_photo_dir)
+    
+    # 手动注入时间戳模拟连拍：
+    # 前3张相隔 0.5s (连拍组 1)
+    # 第4张与第3张相隔 10s (独立单张 2)
+    # 第5张与第4张相隔 20s (独立单张 3)
+    base_time = datetime(2026, 10, 1, 14, 0, 0)
+    items[0].exif.capture_time = base_time
+    items[1].exif.capture_time = base_time + timedelta(seconds=0.5)
+    items[2].exif.capture_time = base_time + timedelta(seconds=1.0)
+    items[3].exif.capture_time = base_time + timedelta(seconds=15.0)
+    items[4].exif.capture_time = base_time + timedelta(seconds=40.0)
+
+    cluster = BurstCluster(time_threshold_seconds=2.0)
+    groups = cluster.cluster(items)
+
+    assert len(groups) == 3
+    # 第一组应为 3 张连拍
+    assert groups[0].count == 3
+    assert groups[0].items[0].stem == items[0].stem
+    assert groups[0].items[2].stem == items[2].stem
+    # 第二组和第三组各自 1 张
+    assert groups[1].count == 1
+    assert groups[2].count == 1
