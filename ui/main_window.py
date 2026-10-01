@@ -1,6 +1,6 @@
 """
 「眸选」 (Glint) 主窗口框架 (Main Window)
-集成工具栏、连拍组侧边导航、人脸特写带、并排全景视图与后台异步流水线
+集成状态驱动面板（空状态、即时统计看板、连拍工作台）、人脸特写带、并排全景视图与平滑异步流水线
 """
 
 from pathlib import Path
@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QSplitter,
     QListWidget, QListWidgetItem, QPushButton, QLabel, QComboBox,
     QProgressBar, QFileDialog, QMessageBox, QStatusBar, QToolBar,
-    QDialog, QSlider, QFormLayout
+    QDialog, QSlider, QFormLayout, QStackedWidget
 )
 
 from core.data_models import ImageItem, BurstGroup
@@ -23,51 +23,53 @@ from core.dispatcher import PhotoDispatcher, DispatchMode
 from learner.preference_learner import PreferenceLearner
 from ui.widgets.face_strip import FaceStripWidget
 from ui.widgets.comparison_view import GroupComparisonWidget
+from ui.widgets.dashboard import EmptyStateView, FolderReadyView
 from ui.styles import DARK_THEME_QSS
 
 
 class AnalysisWorker(QThread):
-    """后台异步选片分析线程"""
-    progress = Signal(int, int, str)  # 当前进度, 总量, 状态描述
+    """后台平滑异步选片分析线程"""
+    progress = Signal(int, int, str)  # 当前进度(0~100), 总量, 状态描述
     finished_analysis = Signal(list, list)  # items, groups
     error = Signal(str)
 
-    def __init__(self, folder: str, keep_mode: int, dynamic_keep: bool, weights=None):
+    def __init__(self, items: List[ImageItem], keep_mode: int, dynamic_keep: bool, weights=None):
         super().__init__()
-        self.folder = folder
+        self.items = items
         self.keep_mode = keep_mode
         self.dynamic_keep = dynamic_keep
         self.weights = weights
 
     def run(self):
         try:
-            self.progress.emit(0, 100, "正在扫描照片及匹配同名 RAW 文件...")
-            items = FileScanner.scan_directory(self.folder)
-            if not items:
-                self.error.emit("所选目录未找到任何 JPG 图片！")
+            total = len(self.items)
+            if total == 0:
+                self.error.emit("待分析照片列表为空！")
                 return
 
-            total = len(items)
-            self.progress.emit(10, total, f"找到 {total} 张照片，正在解析拍摄时间与连拍分组...")
-
-            # 1. 解析 EXIF
-            for it in items:
+            # 阶段 1: 解析拍摄时间戳 (10% ~ 25%)
+            self.progress.emit(10, total, f"正在解析 {total} 张照片拍摄时间戳...")
+            for idx, it in enumerate(self.items, start=1):
                 it.exif = ExifParser.parse(it.jpg_path)
+                if idx % 10 == 0 or idx == total:
+                    pct = 10 + int((idx / total) * 15)
+                    self.progress.emit(pct, total, f"正在解析时间戳 ({idx}/{total}): {it.stem}")
 
-            # 2. 连拍聚类
+            # 阶段 2: 连拍与相似度聚类 (25% ~ 30%)
+            self.progress.emit(25, total, "正在按时间窗口与感知哈希进行连拍分组...")
             cluster = BurstCluster()
-            groups = cluster.cluster(items)
+            groups = cluster.cluster(self.items)
+            self.progress.emit(30, total, f"已切分为 {len(groups)} 组连拍，准备开始 AI 人脸质检...")
 
-            # 3. 人脸与画质分析
-            self.progress.emit(25, total, "正在进行 AI 人脸检测、闭眼与焦点质检...")
+            # 阶段 3: AI 深度人脸质检与画质评估 (30% ~ 90%)
             analyzer = FaceAnalyzer()
-            for idx, it in enumerate(items, start=1):
+            for idx, it in enumerate(self.items, start=1):
                 analyzer.analyze_image(it)
-                pct = int(25 + (idx / total) * 60)
-                self.progress.emit(pct, total, f"AI 质检中 ({idx}/{total}): {it.stem}")
+                pct = 30 + int((idx / total) * 60)
+                self.progress.emit(pct, total, f"AI 质检中 [{it.stem}] ({idx}/{total})")
 
-            # 4. 选优排序
-            self.progress.emit(90, total, "正在进行双层漏斗打分与选优决策...")
+            # 阶段 4: 双层漏斗排序决策 (90% ~ 100%)
+            self.progress.emit(92, total, "正在执行双层漏斗打分与选优决策...")
             ranker = PhotoRanker(
                 weights=self.weights,
                 default_keep_count=self.keep_mode,
@@ -76,8 +78,8 @@ class AnalysisWorker(QThread):
             for g in groups:
                 ranker.rank_group(g, keep_count=self.keep_mode, dynamic_keep=self.dynamic_keep)
 
-            self.progress.emit(100, total, "分析完成！")
-            self.finished_analysis.emit(items, groups)
+            self.progress.emit(100, total, f"分析完成！共识别 {len(groups)} 组连拍")
+            self.finished_analysis.emit(self.items, groups)
 
         except Exception as e:
             self.error.emit(f"分析流水线异常: {str(e)}")
@@ -142,6 +144,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("眸选 (Glint) - 专业人像连拍智能选片系统 V1.0")
         self.resize(1380, 880)
+        self.setAcceptDrops(True)  # 开启窗口目录拖拽支持
 
         # 核心数据与业务模块
         self.current_folder: Optional[Path] = None
@@ -179,7 +182,8 @@ class MainWindow(QMainWindow):
 
         # 开始分析按钮
         self.btn_analyze = QPushButton("⚡ 开始智能分析")
-        self.btn_analyze.clicked.connect(self._on_start_analysis)
+        self.btn_analyze.setEnabled(False)
+        self.btn_analyze.clicked.connect(self._on_start_analysis_from_toolbar)
         self.toolbar.addWidget(self.btn_analyze)
 
         self.toolbar.addSeparator()
@@ -204,16 +208,30 @@ class MainWindow(QMainWindow):
         self.btn_pref.clicked.connect(self._on_open_preferences)
         self.toolbar.addWidget(self.btn_pref)
 
-        # 2. 中间主体 (Splitter: 左侧连拍组列表，右侧方案B对比面板)
-        splitter = QSplitter(Qt.Horizontal)
+        # 2. 中间多状态堆叠区域 (QStackedWidget)
+        self.stack = QStackedWidget()
 
-        # 左侧列表
+        # 状态 0: 初始空状态引导页
+        self.empty_view = EmptyStateView()
+        self.empty_view.browse_clicked.connect(self._on_browse_folder)
+        self.stack.addWidget(self.empty_view)
+
+        # 状态 1: 文件夹选定后的数据反馈看板
+        self.ready_view = FolderReadyView()
+        self.ready_view.start_analysis_clicked.connect(self._start_analysis_with_options)
+        self.ready_view.change_folder_clicked.connect(self._on_browse_folder)
+        self.stack.addWidget(self.ready_view)
+
+        # 状态 2: 分析完成后的方案 B 连拍对比工作台
+        self.workstation = QSplitter(Qt.Horizontal)
+
+        # 工作台左侧: 连拍组列表
         self.group_list = QListWidget()
         self.group_list.setFixedWidth(260)
         self.group_list.currentRowChanged.connect(self._on_group_selected)
-        splitter.addWidget(self.group_list)
+        self.workstation.addWidget(self.group_list)
 
-        # 右侧核心区域
+        # 工作台右侧: 上特写 + 下全景
         right_panel = QWidget()
         right_layout = QVBoxLayout(right_panel)
         right_layout.setContentsMargins(10, 10, 10, 10)
@@ -229,44 +247,93 @@ class MainWindow(QMainWindow):
         self.comp_view.item_selection_toggled.connect(self._on_item_toggle_requested)
         right_layout.addWidget(self.comp_view, 1)
 
-        splitter.addWidget(right_panel)
-        self.setCentralWidget(splitter)
+        self.workstation.addWidget(right_panel)
+        self.stack.addWidget(self.workstation)
+
+        # 默认展现空状态页
+        self.stack.setCurrentIndex(0)
+        self.setCentralWidget(self.stack)
 
         # 3. 底部状态栏
         self.status_bar = QStatusBar()
         self.setStatusBar(self.status_bar)
 
         self.progress_bar = QProgressBar()
-        self.progress_bar.setFixedWidth(200)
+        self.progress_bar.setFixedWidth(220)
         self.progress_bar.setVisible(False)
         self.status_bar.addPermanentWidget(self.progress_bar)
 
-        self.status_bar.showMessage("就绪。请选择待筛选的相机照片文件夹。")
+        self.status_bar.showMessage("就绪。请选择或拖入包含相机照片的文件夹。")
+
+    # 拖拽目录支持
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        for url in event.mimeData().urls():
+            folder = Path(url.toLocalFile())
+            if folder.is_dir():
+                self._load_folder(folder)
+                break
 
     def _on_browse_folder(self):
         folder = QFileDialog.getExistingDirectory(self, "选择相机照片文件夹")
         if folder:
-            self.current_folder = Path(folder)
+            self._load_folder(Path(folder))
+
+    def _load_folder(self, folder: Path):
+        """载入目录并立刻给出统计反馈"""
+        try:
+            items = FileScanner.scan_directory(folder)
+            if not items:
+                QMessageBox.warning(self, "提示", f"在目录中未发现任何 JPG/JPEG 照片：\n{folder}")
+                return
+
+            self.current_folder = folder
+            self.items = items
             self.lbl_path.setText(str(self.current_folder))
-            self.status_bar.showMessage(f"已载入目录: {self.current_folder}。点击【开始智能分析】进行初筛。")
+            self.btn_analyze.setEnabled(True)
 
-    def _on_start_analysis(self):
-        if not self.current_folder or not self.current_folder.exists():
-            QMessageBox.warning(self, "警告", "请先选择有效的照片文件夹！")
-            return
+            # 统计配对 RAW 数量
+            raw_count = sum(1 for it in items if it.raw_path is not None)
+            raw_exts = set(it.raw_path.suffix.upper() for it in items if it.raw_path)
+            raw_exts_str = ", ".join(sorted(raw_exts))
 
+            # 刷新看板数据并切到状态 1 (反馈看板)
+            self.ready_view.update_summary(
+                folder=self.current_folder,
+                total_jpg=len(items),
+                total_raw=raw_count,
+                raw_exts=raw_exts_str
+            )
+            self.stack.setCurrentIndex(1)
+            self.status_bar.showMessage(
+                f"已就绪：发现 {len(items)} 张 JPG，成功配对 {raw_count} 份 RAW ({raw_exts_str})。点击【开始智能选片】执行分析。"
+            )
+
+        except Exception as e:
+            QMessageBox.critical(self, "读取失败", f"扫描照片目录失败: {e}")
+
+    def _on_start_analysis_from_toolbar(self):
         idx = self.cb_keep.currentIndex()
         keep_mode = 1 if idx == 0 else (2 if idx == 1 else 1)
         dynamic_keep = (idx == 2)
+        self._start_analysis_with_options(keep_mode, dynamic_keep)
+
+    def _start_analysis_with_options(self, keep_mode: int, dynamic_keep: bool):
+        if not self.items:
+            QMessageBox.warning(self, "警告", "请先选择有效的照片文件夹！")
+            return
 
         self.btn_analyze.setEnabled(False)
         self.btn_dispatch.setEnabled(False)
         self.progress_bar.setVisible(True)
         self.progress_bar.setValue(0)
 
-        # 启动后台工作线程
+        # 启动后台平滑分析线程
         self.worker = AnalysisWorker(
-            folder=str(self.current_folder),
+            items=self.items,
             keep_mode=keep_mode,
             dynamic_keep=dynamic_keep,
             weights=self.learner.preference.weights
@@ -288,6 +355,9 @@ class MainWindow(QMainWindow):
         self.btn_analyze.setEnabled(True)
         self.btn_dispatch.setEnabled(True)
         self.progress_bar.setVisible(False)
+
+        # 切入状态 2: 连拍工作台
+        self.stack.setCurrentIndex(2)
 
         # 刷新侧边组列表
         self.group_list.clear()

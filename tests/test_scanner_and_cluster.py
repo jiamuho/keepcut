@@ -100,3 +100,33 @@ def test_burst_cluster(sample_photo_dir):
     # 第二组和第三组各自 1 张
     assert groups[1].count == 1
     assert groups[2].count == 1
+
+
+def test_burst_cluster_chaining_prevention():
+    """测试当一组照片持续时间过长时，即使相邻相差很短也自动拆分成新组 (防无限串联)"""
+    items = []
+    base_time = datetime(2026, 10, 1, 15, 0, 0)
+
+    # 模拟 10 张连续拍摄的照片，每张间隔 0.6 秒 (总时长 6 秒，超过 3.5 秒上限)
+    for i in range(10):
+        it = ImageItem(stem=f"PANA_{i:04d}", jpg_path=Path(f"PANA_{i:04d}.jpg"))
+        it.exif.capture_time = base_time + timedelta(seconds=i * 0.6)
+        items.append(it)
+
+    cluster = BurstCluster(
+        time_threshold_seconds=1.0,
+        max_group_duration_seconds=3.0,
+        dhash_distance_threshold=64,  # 放开哈希仅测时间跨度切断
+        dhash_anchor_threshold=64
+    )
+    # mock dHash
+    cluster.compute_dhash = lambda path, hash_size=8: 0
+
+    groups = cluster.cluster(items)
+
+    # 10 张照片在 3.0s 上限下应该被拆分成至少 2 组甚至 3 组，而不是串成一整个 10 张的大组
+    assert len(groups) >= 2
+    for g in groups:
+        # 每组时长均不超过 3.0 秒
+        span = (g.items[-1].exif.capture_time - g.items[0].exif.capture_time).total_seconds()
+        assert span <= 3.0

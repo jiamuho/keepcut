@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.data_models import ImageItem, BurstGroup
+from utils.image_io import ImageIO
 
 
 class PhotoCardWidget(QFrame):
@@ -66,7 +67,7 @@ class PhotoCardWidget(QFrame):
         self.update_state_view()
 
     def _load_image(self):
-        pix = QPixmap(str(self.item.jpg_path))
+        pix = ImageIO.read_qpixmap(self.item.jpg_path, max_size=(640, 840))
         if not pix.isNull():
             scaled = pix.scaled(320, 420, Qt.KeepAspectRatio, Qt.SmoothTransformation)
             self.img_label.setPixmap(scaled)

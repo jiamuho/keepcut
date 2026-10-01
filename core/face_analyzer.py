@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 
 from core.data_models import FaceMetric, ImageItem
+from utils.image_io import ImageIO
 
 
 class FaceAnalyzer:
@@ -74,8 +75,7 @@ class FaceAnalyzer:
         """
         全流程分析单张照片的主体人脸质量与画质，并将结果回填至 item。
         """
-        image_path = str(item.jpg_path)
-        img = cv2.imread(image_path)
+        img = ImageIO.read_cv2(item.jpg_path)
         if img is None:
             item.is_vetoed = True
             item.veto_reason = "无法读取图像文件"

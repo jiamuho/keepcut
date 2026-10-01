@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.data_models import ImageItem, BurstGroup
+from utils.image_io import ImageIO
 
 
 class FaceCardWidget(QFrame):
@@ -51,8 +52,7 @@ class FaceCardWidget(QFrame):
     def _load_face_crop(self):
         """裁剪人脸核心区并转换为 QPixmap"""
         face = self.item.primary_face
-        img_path = str(self.item.jpg_path)
-        img = cv2.imread(img_path)
+        img = ImageIO.read_cv2(self.item.jpg_path)
         if img is None:
             self.img_label.setText("无法载入")
             return
