@@ -150,9 +150,22 @@ class PhotoCardWidget(QFrame):
                 lm = np.array(face.landmarks)
                 r_eye, l_eye = lm[0], lm[1]
                 interocular = float(np.linalg.norm(l_eye - r_eye))
-                cx = int((r_eye[0] + l_eye[0]) * 0.5)
-                cy = int((r_eye[1] + l_eye[1]) * 0.5 + interocular * 0.25)
-                side = int(max(interocular * 2.8, 80))
+
+                # 检查是否为大侧脸 (Profile，偏航角 Yaw > 35度 或 瞳距严重被透视压缩)
+                x1, y1, x2, y2 = face.bbox if (face.bbox and len(face.bbox) == 4) else (0, 0, 0, 0)
+                bw, bh = x2 - x1, y2 - y1
+                is_profile = bw > 0 and (interocular < bw * 0.28 or abs(getattr(face, "yaw", 0.0)) > 35.0)
+
+                if is_profile and bw > 0:
+                    # 侧颜模式：以整个人脸 bbox 质心为锚点扩展，完整呈现模特侧脸美态与发丝轮廓
+                    cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+                    side = int(max(bw, bh) * 1.25)
+                else:
+                    # 正脸/微侧脸：以双眼和鼻尖焦点为中心放大
+                    cx = int((r_eye[0] + l_eye[0]) * 0.5)
+                    cy = int((r_eye[1] + l_eye[1]) * 0.5 + interocular * 0.25)
+                    side = int(max(interocular * 2.8, 80))
+
                 crop_x1 = max(0, cx - side // 2)
                 crop_y1 = max(0, cy - side // 2)
                 crop_x2 = min(w, cx + side // 2)

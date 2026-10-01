@@ -132,22 +132,23 @@ class PhotoRanker:
 
         target_count = keep_count if keep_count is not None else self.default_keep_count
 
-        # 3. 标记精选与备选
-        for idx, it in enumerate(sorted_items):
-            # 如果最高分也为 0 (整组全闭眼/脱焦)，默认保留相对清晰的一张供人工抢救
-            if idx == 0:
-                it.is_selected = True
-                continue
+        # 3. 标记精选与备选 (被一票否决的废片严禁保送为精选)
+        valid_items = [it for it in sorted_items if not it.is_vetoed and it.final_score > 0.0]
 
-            if it.final_score == 0.0:
-                it.is_selected = False
-                continue
+        for it in sorted_items:
+            it.is_selected = False
 
-            if dynamic_keep:
-                # 动态模式：第 2 名与第 1 名分差在 3% 以内，且在保留数量上限内，一同精选
-                score_diff_ratio = (group.best_item.final_score - it.final_score) / max(group.best_item.final_score, 1e-4)
-                it.is_selected = (idx < target_count) or (score_diff_ratio <= self.dynamic_margin_ratio)
-            else:
-                it.is_selected = (idx < target_count)
+        if valid_items:
+            group.best_item = valid_items[0]
+            for idx, it in enumerate(valid_items):
+                if dynamic_keep:
+                    # 动态模式：第 2 名与第 1 名分差在 3% 以内，且在保留数量上限内，一同精选
+                    score_diff_ratio = (group.best_item.final_score - it.final_score) / max(group.best_item.final_score, 1e-4)
+                    it.is_selected = (idx < target_count) or (score_diff_ratio <= self.dynamic_margin_ratio)
+                else:
+                    it.is_selected = (idx < target_count)
+        else:
+            # 整组全部为淘汰废片：首项仅作为组代表缩略图，状态保持淘汰，绝不保送精选
+            group.best_item = sorted_items[0]
 
         return group

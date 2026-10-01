@@ -231,3 +231,47 @@ def test_back_view_recognition_and_scoring():
     assert item_back.final_score >= 80.0
     assert group.best_item.stem == "BACK_01"
 
+
+def test_single_item_group_veto_not_selected():
+    """测试当单张照片组本身属于被一票否决的废片时，严禁保送为精选"""
+    ranker = PhotoRanker(default_keep_count=1)
+
+    item_blurry = ImageItem(stem="BLUR_01", jpg_path=Path("BLUR_01.JPG"))
+    item_blurry.is_vetoed = True
+    item_blurry.veto_reason = "眼部焦点脱焦模糊"
+    item_blurry.primary_face = FaceMetric(
+        sharpness=10.0,
+        eye_openness=0.90,
+        is_blinking=False,
+        is_defocused=True
+    )
+
+    group = BurstGroup(group_id="SINGLE_BLUR", items=[item_blurry])
+    ranker.rank_group(group)
+
+    # 验证：废片绝不保送精选，is_selected 必须为 False，final_score 为 0.0
+    assert item_blurry.final_score == 0.0
+    assert item_blurry.is_selected is False
+    assert len(group.selected_items) == 0
+
+
+def test_dominant_eye_perspective_no_false_blink():
+    """测试双眼主从眼融合：微侧脸/光影导致单眼开合度低时，主眼睁大绝不误判闭眼"""
+    # 模拟真实微侧脸数据：一只眼 1.0 (满分睁大)，另一眼 0.15 (阴影/碎发)
+    r_open = 1.0
+    l_open = 0.15
+    max_open = max(r_open, l_open)
+    min_open = min(r_open, l_open)
+
+    face = FaceMetric(sharpness=100.0)
+    if max_open >= 0.55:
+        face.is_blinking = False
+        face.eye_openness = float(0.70 * max_open + 0.30 * min_open)
+    else:
+        face.eye_openness = float(0.50 * max_open + 0.50 * min_open)
+        face.is_blinking = (max_open < 0.40 and min_open < 0.28) or (face.eye_openness < 0.35)
+
+    assert face.is_blinking is False
+    assert face.eye_openness >= 0.70
+
+

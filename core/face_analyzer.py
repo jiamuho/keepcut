@@ -312,8 +312,20 @@ class FaceAnalyzer:
 
         # 眼部清晰度取较清晰的一只眼 (考虑侧脸光圈景深)
         face.sharpness = max(r_sharpness, l_sharpness)
-        # 睁眼度必须两只眼都达标 (合体取最小值)
-        face.eye_openness = min(r_open, l_open)
+
+        # 双眼主从眼融合策略 (针对微侧脸、发丝碎发与侧逆光进行生理学自适应)
+        max_open = max(r_open, l_open)
+        min_open = min(r_open, l_open)
+
+        # 1. 真实眨眼判定：人类生理性眨眼必定是双眼同时闭合 (max_open < 0.40 且 min_open < 0.28)
+        # 若其中一只眼已经充分睁开 (max_open >= 0.55)，说明眼神坚定，绝非眨眼 (另一眼为侧脸透视或碎发阴影)
+        if max_open >= 0.55:
+            face.is_blinking = False
+            # 综合睁眼度以受光主眼为主 (权重 70%)，兼顾从眼
+            face.eye_openness = float(0.70 * max_open + 0.30 * min_open)
+        else:
+            face.eye_openness = float(0.50 * max_open + 0.50 * min_open)
+            face.is_blinking = (max_open < 0.40 and min_open < 0.28) or (face.eye_openness < self.blink_threshold)
 
         # 2. 嘴角上扬与笑容指数 (Smile Intensity)
         mouth_width = float(np.linalg.norm(l_mouth - r_mouth))
@@ -329,15 +341,12 @@ class FaceAnalyzer:
 
         # 3. 杜氏微笑 (Duchenne Smile) 月牙笑眼保护机制
         # 摄影人类审美核心：开怀大笑时眼睛眯成弯月，绝不能判定为失误闭眼！
-        is_big_smile = face.smile_score >= 0.55
-        is_squinted_smile = face.eye_openness >= 0.18
+        is_smile = face.smile_score >= 0.45
+        is_squinted_smile = max_open >= 0.20 or face.eye_openness >= 0.15
 
-        if is_big_smile and is_squinted_smile:
+        if is_smile and is_squinted_smile:
             face.is_smiling_eye = True
             face.is_blinking = False
-        else:
-            face.is_smiling_eye = False
-            face.is_blinking = face.eye_openness < self.blink_threshold
 
         face.is_defocused = face.sharpness < self.sharpness_threshold
 
@@ -400,9 +409,9 @@ class FaceAnalyzer:
         gy = float(np.mean(np.abs(cv2.Sobel(gray_patch, cv2.CV_64F, 0, 1, ksize=3))))
 
         # 综合量化睁眼度 (0.0 ~ 1.0)
-        sclera_score = np.clip((sclera_depth - 6.0) / 12.0, 0.0, 1.0)
-        aspect_score = np.clip((aspect - 0.28) / 0.18, 0.0, 1.0)
-        grad_score = np.clip((gy - 12.0) / 14.0, 0.0, 1.0)
+        sclera_score = np.clip((sclera_depth - 4.0) / 10.0, 0.0, 1.0)
+        aspect_score = np.clip((aspect - 0.20) / 0.18, 0.0, 1.0)
+        grad_score = np.clip((gy - 10.0) / 14.0, 0.0, 1.0)
 
         open_metric = sclera_score * 0.45 + aspect_score * 0.40 + grad_score * 0.15
         return sharpness, float(np.clip(open_metric, 0.0, 1.0))
