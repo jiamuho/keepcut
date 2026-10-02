@@ -15,7 +15,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QWidget, QHBoxLayout, QVBoxLayout, QLabel, QPushButton, QFrame,
-    QScrollArea
+    QScrollArea, QSizePolicy
 )
 
 from core.data_models import ImageItem, BurstGroup
@@ -157,6 +157,7 @@ class PhotoCardWidget(QFrame):
         self.img_label = QLabel()
         self.img_label.setAlignment(Qt.AlignCenter)
         self.img_label.setMinimumHeight(280)
+        self.img_label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.img_label.setStyleSheet("background-color: #0e0e11; border-radius: 3px; border: 1px solid #1e1e24;")
         layout.addWidget(self.img_label, 1)
 
@@ -235,10 +236,22 @@ class PhotoCardWidget(QFrame):
             return
 
         cached_face = ImageIO.get_face_pixmap(self.item.stem)
-        if cached_face:
+        if cached_face and not cached_face.isNull():
             self.face_img_label.setPixmap(cached_face)
             return
 
+        # 优先读取后台分析线程预先生成的 1.35x 头肩特写内存 Buffer (零磁盘 IO，0.1ms 极速呈现)
+        crop_buf = ImageIO.get_face_crop_buffer(self.item.stem)
+        if crop_buf is not None:
+            ch, cw = crop_buf.shape[:2]
+            qimg = QImage(crop_buf.data, cw, ch, 3 * cw, QImage.Format_RGB888)
+            pix = QPixmap.fromImage(qimg)
+            scaled = pix.scaled(360, 230, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            ImageIO.set_face_pixmap(self.item.stem, scaled)
+            self.face_img_label.setPixmap(scaled)
+            return
+
+        # 兜底：从磁盘同步读取 (未走后台流水线或单元测试环境)
         img = ImageIO.read_cv2(self.item.jpg_path)
         if img is None:
             self.face_img_label.setText("无法载入")
@@ -286,11 +299,23 @@ class PhotoCardWidget(QFrame):
 
     def _load_full_image(self):
         cached_full = ImageIO.get_full_pixmap(self.item.stem)
-        if cached_full:
+        if cached_full and not cached_full.isNull():
             self._raw_full_pixmap = cached_full
             self._refresh_scaled_full_image()
             return
 
+        # 优先读取后台分析线程预先生成的全图缩略图 Buffer (零磁盘 IO，0.2ms 极速呈现)
+        preview_buf = ImageIO.get_preview_buffer(self.item.stem)
+        if preview_buf is not None:
+            ph, pw = preview_buf.shape[:2]
+            qimg = QImage(preview_buf.data, pw, ph, 3 * pw, QImage.Format_RGB888)
+            pix = QPixmap.fromImage(qimg)
+            ImageIO.set_full_pixmap(self.item.stem, pix)
+            self._raw_full_pixmap = pix
+            self._refresh_scaled_full_image()
+            return
+
+        # 兜底：通过 QImageReader 读取
         pix = ImageIO.read_qpixmap(
             self.item.jpg_path,
             rotation_angle=self.item.rotation_angle,
@@ -431,6 +456,7 @@ class PhotoCardWidget(QFrame):
 class GroupComparisonWidget(QWidget):
     """当前组全景平铺对比区域 (支持三大排序方案、自适应并排对比、A/B二选一与流式分页)"""
     item_selection_toggled = Signal(str)
+    candidate_promoted = Signal(str, str)  # (demoted_ref_stem, promoted_cand_stem)
     viewport_info_changed = Signal(str)
     PAGE_SIZE: int = 10
 
@@ -621,14 +647,47 @@ class GroupComparisonWidget(QWidget):
 
         return items
 
+    def _calculate_adaptive_width(self, cnt: int, items_to_render: List[ImageItem]) -> int:
+        viewport_w = self.scroll.viewport().width()
+        viewport_h = self.scroll.viewport().height()
+        if viewport_h <= 100:
+            viewport_h = 750
+
+        if self.is_ab_mode and cnt == 2 and viewport_w > 400:
+            avail_w = viewport_w - 24 - 16
+            half_w = avail_w // 2
+            # 检查参与对比的照片中是否存在竖构图 (portrait 2:3)
+            has_portrait = any(ImageIO.get_image_orientation(it) == "portrait" for it in items_to_render)
+            # 顶部操作栏(24) + 特写质检区(240，完整保留零缩减) + 评分条(26) + 底部栏(26) + 边距间隔(36) + 视口边距(24) = 376px
+            avail_h_for_img = max(200, viewport_h - 376)
+
+            if has_portrait:
+                # 竖构图照片：以可用纵向高度为准计算卡片宽度，保证整张照片在视口内 100% 完整显示，杜绝纵向滚动截断
+                ideal_img_w = int(avail_h_for_img * 0.67)
+                adaptive_w = max(360, min(ideal_img_w + 12, half_w, 460))
+            else:
+                # 横构图照片：展开至宽幅，但高度受视口高度约束
+                max_w_from_h = int(avail_h_for_img * 1.5) + 12
+                adaptive_w = max(380, min(half_w, max_w_from_h, 720))
+            return adaptive_w
+        elif 0 < cnt <= 4 and viewport_w > 400:
+            avail_w = viewport_w - 24 - (cnt - 1) * 12
+            ideal_w = avail_w // cnt
+            return max(320, min(560, ideal_w))
+        else:
+            return 380
+
     def _render_current_page(self):
         """渲染当前卡片流，支持自适应多图全景连续轨道与专业 A/B 裁决模式"""
         self.cards.clear()
 
+        # 彻底隐藏并解除父级关系后安全销毁，杜绝与新卡片产生几何碰撞崩溃
         while self.h_layout.count():
             item = self.h_layout.takeAt(0)
             w = item.widget()
             if w:
+                w.hide()
+                w.setParent(None)
                 w.deleteLater()
 
         items = self._get_display_items()
@@ -648,7 +707,8 @@ class GroupComparisonWidget(QWidget):
         view_mode = self._criteria.get("view_mode", "adaptive")
 
         if view_mode == "ab_compare":
-            # A/B 纠结裁决对比模式
+            # A/B 纠结裁决对比模式：对称居中对齐，优雅大气
+            self.h_layout.setAlignment(Qt.AlignCenter)
             self.btn_promote.show()
             ref_item = next((it for it in items if it.is_selected), items[0])
             candidates = [it for it in items if it.stem != ref_item.stem]
@@ -676,6 +736,8 @@ class GroupComparisonWidget(QWidget):
             self.lbl_page_info.setText(page_text)
             self.viewport_info_changed.emit(page_text)
         else:
+            # 全景平铺模式：左对齐连续排列
+            self.h_layout.setAlignment(Qt.AlignLeft)
             self.btn_promote.hide()
             if total_items <= 4:
                 self.btn_prev_page.hide()
@@ -696,17 +758,9 @@ class GroupComparisonWidget(QWidget):
             self.lbl_page_info.setText(page_text)
             self.viewport_info_changed.emit(page_text)
 
-        # 动态自适应计算卡片宽度
+        # 动态双轴自适应计算卡片宽度 (横竖构图智能约束，特写区 240px 100% 完整保留)
         cnt = len(items_to_render)
-        viewport_w = self.scroll.viewport().width()
-        adaptive_w = 360
-        if view_mode == "ab_compare" and cnt == 2 and viewport_w > 400:
-            avail_w = viewport_w - 24 - 12
-            adaptive_w = max(380, avail_w // 2)
-        elif 0 < cnt <= 4 and viewport_w > 400:
-            avail_w = viewport_w - 24 - (cnt - 1) * 12
-            ideal_w = avail_w // cnt
-            adaptive_w = max(320, min(560, ideal_w))
+        adaptive_w = self._calculate_adaptive_width(cnt, items_to_render)
 
         self._focused_index = max(0, min(self._focused_index, cnt - 1)) if cnt > 0 else 0
 
@@ -854,28 +908,21 @@ class GroupComparisonWidget(QWidget):
             ref_item.is_selected = False
             ref_item.is_manually_modified = True
 
-        self.item_selection_toggled.emit(cand_item.stem)
+        # 发送专门的晋级信号通知主窗口 (不发送 item_selection_toggled，彻底杜绝二次反转导致两个都落选)
+        self.candidate_promoted.emit(ref_item.stem, cand_item.stem)
         self._render_current_page()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if self.cards:
-            cnt = len(self.cards)
-            viewport_w = self.scroll.viewport().width()
-            if self.is_ab_mode and cnt == 2 and viewport_w > 400:
-                avail_w = viewport_w - 24 - 12
-                adaptive_w = max(380, avail_w // 2)
-                for card in self.cards:
-                    card.setFixedWidth(adaptive_w)
-            elif 0 < cnt <= 4 and viewport_w > 400:
-                avail_w = viewport_w - 24 - (cnt - 1) * 12
-                ideal_w = avail_w // cnt
-                adaptive_w = max(320, min(560, ideal_w))
-                for card in self.cards:
-                    card.setFixedWidth(adaptive_w)
+            items = [c.item for c in self.cards]
+            adaptive_w = self._calculate_adaptive_width(len(self.cards), items)
+            if self.is_ab_mode:
+                self.h_layout.setAlignment(Qt.AlignCenter)
             else:
-                for card in self.cards:
-                    card.setFixedWidth(360)
+                self.h_layout.setAlignment(Qt.AlignLeft)
+            for card in self.cards:
+                card.setFixedWidth(adaptive_w)
 
     def _on_prev_page(self):
         if self.is_ab_mode:

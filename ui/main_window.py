@@ -521,6 +521,7 @@ class MainWindow(QMainWindow):
         # 2. 照片对比画布 (整体平移下移，占满剩余垂直空间)
         self.comp_view = GroupComparisonWidget()
         self.comp_view.item_selection_toggled.connect(self._on_item_toggle_requested)
+        self.comp_view.candidate_promoted.connect(self._on_candidate_promoted)
         # 隐藏浮空双底栏，将视口与分页能力全面交由窗口统合单层底栏接管
         self.comp_view.survey_dock.hide()
         right_layout.addWidget(self.comp_view, 1)
@@ -537,7 +538,7 @@ class MainWindow(QMainWindow):
         status_bar.setStyleSheet("QStatusBar::item { border: none; padding: 0 4px; }")
 
         # 1. 左侧动态动作指南 (真实诚实无虚标，支持平铺与 A/B 对比模式动态切换)
-        self.lbl_shortcuts = QLabel("1~9 精选/取消  •  0 清空本组  •  ↑↓/←→ 切换连拍组")
+        self.lbl_shortcuts = QLabel("1~9 精选/取消  •  0 清空本组  •  ←→ 移动焦点  •  ↑↓ 切换连拍组")
         self.lbl_shortcuts.setStyleSheet("color: #71717a; font-size: 10px; padding-left: 8px; border: none; background: transparent;")
         status_bar.addWidget(self.lbl_shortcuts)
 
@@ -910,7 +911,7 @@ class MainWindow(QMainWindow):
             if criteria.get("view_mode") == "ab_compare":
                 self.lbl_shortcuts.setText("←→ 切换候选  •  空格 设为标杆  •  Esc 退出对比  •  ↑↓ 切换连拍组")
             else:
-                self.lbl_shortcuts.setText("1~9 精选/取消  •  0 清空本组  •  ↑↓/←→ 切换连拍组")
+                self.lbl_shortcuts.setText("1~9 精选/取消  •  0 清空本组  •  ←→ 移动焦点  •  ↑↓ 切换连拍组")
 
         if criteria.get("scope") == "all":
             self.lbl_status.setText(f"全局相册 ({len(self.items)} 张)")
@@ -960,6 +961,50 @@ class MainWindow(QMainWindow):
         # 原地刷新当前卡片，绝不全量重建 load_group，实现 0ms 极速响应！
         self.comp_view.update_card_state(stem)
 
+        curr_row = self.group_list.currentRow()
+        if 0 <= curr_row < self.group_list.count():
+            sel_cnt = len(self.active_group.selected_items)
+            pick_str = f"★ {sel_cnt}" if sel_cnt > 0 else "无"
+            item = self.group_list.item(curr_row)
+            item.setText("")
+            item.setData(Qt.UserRole, f"连拍组 {curr_row + 1:02d}    {self.active_group.count} 张    •    {pick_str}")
+            row_widget = self._create_group_item_widget(curr_row + 1, self.active_group.count, sel_cnt)
+            self.group_list.setItemWidget(item, row_widget)
+
+        total_selected = sum(1 for it in self.items if it.is_selected)
+        total_vetoed = sum(1 for it in self.items if it.is_vetoed)
+        self.badge_selected.setText(f"精选: {total_selected}")
+        self.badge_vetoed.setText(f"淘汰: {total_vetoed}")
+        self.scenario_filter.update_counts(len(self.groups), total_selected, total_vetoed)
+
+    def _on_candidate_promoted(self, demoted_ref_stem: str, promoted_cand_stem: str):
+        """处理 A/B 裁决模式下挑战者 B 晋级为标杆 A (直接生效，杜绝二次取反翻转 Bug)"""
+        if not self.active_group:
+            return
+
+        demoted_item = None
+        promoted_item = None
+        for it in self.active_group.items:
+            if it.stem == demoted_ref_stem:
+                demoted_item = it
+            elif it.stem == promoted_cand_stem:
+                promoted_item = it
+
+        if promoted_item:
+            promoted_item.is_selected = True
+            promoted_item.is_vetoed = False
+            promoted_item.is_manually_modified = True
+        if demoted_item and demoted_item.stem != promoted_cand_stem:
+            demoted_item.is_selected = False
+            demoted_item.is_manually_modified = True
+
+        # AI 偏好纠偏学习
+        original_ai_pick = self.active_group.best_item
+        if promoted_item and original_ai_pick and (promoted_item.stem != original_ai_pick.stem):
+            ok, explanation = self.learner.learn_from_correction(original_ai_pick, promoted_item)
+            self.lbl_status.setText(f"💡 {explanation}")
+
+        # 刷新侧边栏组状态
         curr_row = self.group_list.currentRow()
         if 0 <= curr_row < self.group_list.count():
             sel_cnt = len(self.active_group.selected_items)
@@ -1106,17 +1151,25 @@ class MainWindow(QMainWindow):
             num = event.key() - Qt.Key_0
             self.comp_view.trigger_shortcut(num)
             return
-        elif event.key() in (Qt.Key_Left, Qt.Key_Up, Qt.Key_PageUp):
-            # 切换上一组连拍
+        elif event.key() in (Qt.Key_Up, Qt.Key_PageUp):
+            # 严格切换上一组连拍 (垂直列表)
             curr = self.group_list.currentRow()
             if curr > 0:
                 self.group_list.setCurrentRow(curr - 1)
             return
-        elif event.key() in (Qt.Key_Right, Qt.Key_Down, Qt.Key_PageDown):
-            # 切换下一组连拍
+        elif event.key() in (Qt.Key_Down, Qt.Key_PageDown):
+            # 严格切换下一组连拍 (垂直列表)
             curr = self.group_list.currentRow()
             if curr < self.group_list.count() - 1:
                 self.group_list.setCurrentRow(curr + 1)
+            return
+        elif event.key() == Qt.Key_Left:
+            # 严格水平移动视口卡片焦点，绝不切换连拍组！
+            self.comp_view.focus_prev()
+            return
+        elif event.key() == Qt.Key_Right:
+            # 严格水平移动视口卡片焦点，绝不切换连拍组！
+            self.comp_view.focus_next()
             return
         elif event.key() in (Qt.Key_Space, Qt.Key_Return):
             # 空格/回车：切换当前焦点照片的精选状态

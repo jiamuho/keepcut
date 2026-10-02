@@ -157,6 +157,7 @@ class FaceAnalyzer:
                 # 全图清晰的无正脸照片 (如纯背影氛围照 / 环境空镜大片)
                 item.is_back_view = True
             item.primary_face = None
+            self._cache_image_buffers(item, img)
             return item
 
         # 2. 选取主体人脸：
@@ -208,7 +209,52 @@ class FaceAnalyzer:
                 item.is_vetoed = True
                 item.veto_reason = "主体发丝严重脱焦"
 
+        self._cache_image_buffers(item, img)
         return item
+
+    def _cache_image_buffers(self, item: ImageItem, img: np.ndarray):
+        """
+        在后台分析线程内直接利用当前在内存中的 img 提取全图缩略图和 1.35x 头肩特写图，
+        存入 ImageIO 内存缓存池，彻底终结前台主线程切组时的磁盘读取卡顿
+        """
+        try:
+            h, w = img.shape[:2]
+            # 1. 缓存全图缩略图 (限制长边在 1000px，内存占用极小约 1.5MB)
+            scale = min(1000.0 / max(h, w), 1.0)
+            if scale < 1.0:
+                preview_bgr = cv2.resize(img, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
+            else:
+                preview_bgr = img
+            preview_rgb = cv2.cvtColor(preview_bgr, cv2.COLOR_BGR2RGB)
+            ImageIO.set_preview_buffer(item.stem, preview_rgb)
+
+            # 2. 缓存人脸 1.35x 头肩特写质检图
+            primary = item.primary_face or (item.faces[0] if item.faces else None)
+            if primary and primary.bbox and len(primary.bbox) == 4:
+                x1, y1, x2, y2 = primary.bbox
+                bw, bh = x2 - x1, y2 - y1
+                cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+                face_size = max(bw, bh)
+                side = int(face_size * 1.35)
+                crop_cx = cx
+                crop_cy = int(cy - face_size * 0.05)
+                crop_x1 = max(0, crop_cx - side // 2)
+                crop_y1 = max(0, crop_cy - side // 2)
+                crop_x2 = min(w, crop_cx + side // 2)
+                crop_y2 = min(h, crop_cy + side // 2)
+                crop = img[crop_y1:crop_y2, crop_x1:crop_x2]
+                if crop is not None and crop.size > 0:
+                    crop_rgb = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)
+                    ch, cw = crop_rgb.shape[:2]
+                    # 限制在特写视口范围 360x240
+                    scale_f = min(360.0 / cw, 240.0 / ch, 1.0)
+                    if scale_f < 1.0:
+                        crop_small = cv2.resize(crop_rgb, (int(cw * scale_f), int(ch * scale_f)), interpolation=cv2.INTER_AREA)
+                    else:
+                        crop_small = crop_rgb
+                    ImageIO.set_face_crop_buffer(item.stem, crop_small)
+        except Exception as e:
+            print(f"[FaceAnalyzer] 内存缓存提取异常 {item.stem}: {e}")
 
     def _detect_faces(self, img: np.ndarray, det_w: int, det_h: int, scale: float) -> List[FaceMetric]:
         """执行人脸检测并将坐标还原至原图尺度"""

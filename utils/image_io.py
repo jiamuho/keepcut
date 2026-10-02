@@ -17,6 +17,8 @@ class ImageIO:
 
     _FACE_PIXMAP_CACHE: dict = {}
     _FULL_PIXMAP_CACHE: dict = {}
+    _FACE_BUFFER_CACHE: dict = {}  # 存放小尺寸 RGB 人脸特写 numpy array (360x240)
+    _PREVIEW_BUFFER_CACHE: dict = {}  # 存放 1000px 缩略图 RGB numpy array
 
     @classmethod
     def get_face_pixmap(cls, stem: str) -> Optional[QPixmap]:
@@ -35,10 +37,60 @@ class ImageIO:
         cls._FULL_PIXMAP_CACHE[stem] = pix
 
     @classmethod
+    def get_face_crop_buffer(cls, stem: str) -> Optional[np.ndarray]:
+        return cls._FACE_BUFFER_CACHE.get(stem)
+
+    @classmethod
+    def set_face_crop_buffer(cls, stem: str, arr: np.ndarray):
+        cls._FACE_BUFFER_CACHE[stem] = arr
+
+    @classmethod
+    def get_preview_buffer(cls, stem: str) -> Optional[np.ndarray]:
+        return cls._PREVIEW_BUFFER_CACHE.get(stem)
+
+    @classmethod
+    def set_preview_buffer(cls, stem: str, arr: np.ndarray):
+        cls._PREVIEW_BUFFER_CACHE[stem] = arr
+
+    @classmethod
+    def get_image_orientation(cls, item) -> str:
+        """
+        判断照片展示方向：'portrait' (竖构图) 或 'landscape' (横构图)
+        结合内存缩略图缓存、旋转角与 EXIF 综合判定
+        """
+        # 1. 优先从内存缩略图获取宽高比
+        buf = cls.get_preview_buffer(item.stem)
+        if buf is not None:
+            bh, bw = buf.shape[:2]
+            return "portrait" if bh > bw else "landscape"
+
+        pix = cls.get_full_pixmap(item.stem)
+        if pix is not None and not pix.isNull():
+            return "portrait" if pix.height() > pix.width() else "landscape"
+
+        # 2. 检查人脸直立旋转校正角度 (90° 或 270° 代表被纠正为竖构图)
+        if getattr(item, "rotation_angle", 0) in (90, 270):
+            return "portrait"
+
+        # 3. 兜底使用 QImageReader 轻量读取原始宽高 (含 EXIF auto transform)
+        try:
+            reader = QImageReader(str(item.jpg_path))
+            reader.setAutoTransform(True)
+            sz = reader.size()
+            if sz.isValid():
+                return "portrait" if sz.height() > sz.width() else "landscape"
+        except Exception:
+            pass
+
+        return "landscape"
+
+    @classmethod
     def clear_cache(cls):
         """清空内存图片缓存"""
         cls._FACE_PIXMAP_CACHE.clear()
         cls._FULL_PIXMAP_CACHE.clear()
+        cls._FACE_BUFFER_CACHE.clear()
+        cls._PREVIEW_BUFFER_CACHE.clear()
 
     @staticmethod
     def read_cv2(image_path: str | Path) -> Optional[np.ndarray]:

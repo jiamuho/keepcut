@@ -500,26 +500,33 @@ def test_sidebar_mutual_exclusion_and_ab_workflow(qapp, tmp_path):
     assert window.comp_view.is_ab_mode is False
     assert window.filter_sort_bar.btn_view_adaptive.isChecked() is True
 
-    # 6. 验证在并排平铺模式下，按方向键 ←/→ 切换连拍组，且绝不误触发 A/B 模式
+    # 6. 验证在平铺模式下，方向键 ↑/↓ 严格且唯一切换连拍组，而 ←/→ 严格在组内导航卡片，绝不切换连拍组
     assert window.comp_view.is_ab_mode is False
     assert window.group_list.currentRow() == 1
-    # 向左切回第 0 组
+    # 向上切回第 0 组
+    up_event = QKeyEvent(QEvent.KeyPress, Qt.Key_Up, Qt.NoModifier)
+    window.keyPressEvent(up_event)
+    assert window.group_list.currentRow() == 0
+
+    # 向下切换到第 1 组
+    down_event = QKeyEvent(QEvent.KeyPress, Qt.Key_Down, Qt.NoModifier)
+    window.keyPressEvent(down_event)
+    assert window.group_list.currentRow() == 1
+
+    # 方向键 ←/→ 在平铺模式下严格移动卡片焦点，绝对不切换连拍组
     left_event = QKeyEvent(QEvent.KeyPress, Qt.Key_Left, Qt.NoModifier)
     window.keyPressEvent(left_event)
-    assert window.group_list.currentRow() == 0
-    assert window.comp_view.is_ab_mode is False  # 绝对不会误入 A/B 模式！
-
-    # 向右切换到第 1 组
+    assert window.group_list.currentRow() == 1  # 依然保持在第 1 组
     right_event = QKeyEvent(QEvent.KeyPress, Qt.Key_Right, Qt.NoModifier)
     window.keyPressEvent(right_event)
-    assert window.group_list.currentRow() == 1
-    assert window.comp_view.is_ab_mode is False
+    assert window.group_list.currentRow() == 1  # 依然保持在第 1 组
 
     # 7. 验证空格键切换当前焦点照片的精选状态
-    curr_sel = window.comp_view.cards[0].item.is_selected
+    focused_card = window.comp_view.cards[window.comp_view._focused_index]
+    curr_sel = focused_card.item.is_selected
     space_event = QKeyEvent(QEvent.KeyPress, Qt.Key_Space, Qt.NoModifier)
     window.keyPressEvent(space_event)
-    assert window.comp_view.cards[0].item.is_selected != curr_sel
+    assert focused_card.item.is_selected != curr_sel
 
     # 8. 验证快捷键 0 一键清空当前组全部精选
     window.comp_view.cards[0].item.is_selected = True
@@ -530,6 +537,21 @@ def test_sidebar_mutual_exclusion_and_ab_workflow(qapp, tmp_path):
     # 9. 验证状态栏文案纯净性：杜绝“全部已载入视口”与生硬格式
     assert "全部已载入视口" not in window.lbl_viewport_info.text()
     assert "未精选" in window.lbl_viewport_info.text() or "已精选" in window.lbl_viewport_info.text()
+
+    # 10. 验证 A/B 模式下按空格键能将候选 B 成功晋级为新标杆 A，且绝不发生二次取反导致的双双落选 Bug
+    window.filter_sort_bar.set_view_mode("ab_compare")
+    assert window.comp_view.is_ab_mode is True
+    assert len(window.comp_view.cards) == 2
+    cand_stem = window.comp_view.cards[1].item.stem
+    ref_stem = window.comp_view.cards[0].item.stem
+    # 按下空格键执行晋级
+    space_event_ab = QKeyEvent(QEvent.KeyPress, Qt.Key_Space, Qt.NoModifier)
+    window.keyPressEvent(space_event_ab)
+    # 验证新标杆 A 为原候选 B，且被选为精选，原标杆取消精选
+    assert window.comp_view.cards[0].item.stem == cand_stem
+    assert window.comp_view.cards[0].item.is_selected is True
+    old_ref = next(it for it in window.active_group.items if it.stem == ref_stem)
+    assert old_ref.is_selected is False
 
 
 def test_commercial_folder_switching_and_recent_menu(qapp, tmp_path):
@@ -622,6 +644,121 @@ def test_scroll_area_no_focus_and_clean_card_border(qapp, tmp_path):
     assert "Ctrl+Z" not in ab_guide_text
     assert "空格 设为标杆" in ab_guide_text
     assert "←→ 切换候选" in ab_guide_text
+
+
+def test_arrow_keys_orthogonality_ab_promotion_and_dual_axis_containment(qapp, tmp_path):
+    """验证方向键正交分离、A/B 空格晋级标杆防二次取反、以及横竖构图双轴自适应视口约束"""
+    from PIL import Image
+    import numpy as np
+    from datetime import datetime
+    from core.data_models import ExifMetadata
+    from ui.main_window import MainWindow
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtCore import QEvent
+    from PySide6.QtWidgets import QFrame
+    from utils.image_io import ImageIO
+
+    window = MainWindow()
+
+    # 构造 3 个连拍组：包含横构图与竖构图照片
+    items_all = []
+    groups = []
+    for g_idx in range(3):
+        g_items = []
+        for i in range(3):
+            stem = f"IMG_G{g_idx}_{i}"
+            p = tmp_path / f"{stem}.jpg"
+            Image.fromarray(np.zeros((100, 100, 3), dtype=np.uint8)).save(p)
+            it = ImageItem(stem=stem, jpg_path=p, exif=ExifMetadata(capture_time=datetime.now()))
+            it.final_score = 90.0 - i * 5.0
+            if i == 0:
+                it.is_selected = True
+            # 模拟第 2 张为竖拍照片 (90度旋转校正)
+            if i == 1:
+                it.rotation_angle = 90
+            g_items.append(it)
+            items_all.append(it)
+        groups.append(BurstGroup(group_id=f"G_{g_idx}", items=g_items))
+
+    window.items = items_all
+    window.groups = groups
+    window._refresh_group_list()
+    window.group_list.setCurrentRow(0)
+
+    # ---------------- 1. 方向键正交性测试 (平铺模式) ----------------
+    assert window.group_list.currentRow() == 0
+    # Down 切换下一组
+    down_ev = QKeyEvent(QEvent.KeyPress, Qt.Key_Down, Qt.NoModifier)
+    window.keyPressEvent(down_ev)
+    assert window.group_list.currentRow() == 1
+
+    # Up 切换上一组
+    up_ev = QKeyEvent(QEvent.KeyPress, Qt.Key_Up, Qt.NoModifier)
+    window.keyPressEvent(up_ev)
+    assert window.group_list.currentRow() == 0
+
+    # Left / Right 绝不切换组，仅移动组内卡片焦点
+    assert window.comp_view._focused_index == 0
+    right_ev = QKeyEvent(QEvent.KeyPress, Qt.Key_Right, Qt.NoModifier)
+    window.keyPressEvent(right_ev)
+    assert window.group_list.currentRow() == 0  # 绝对不切换组
+    assert window.comp_view._focused_index == 1
+
+    left_ev = QKeyEvent(QEvent.KeyPress, Qt.Key_Left, Qt.NoModifier)
+    window.keyPressEvent(left_ev)
+    assert window.group_list.currentRow() == 0  # 绝对不切换组
+    assert window.comp_view._focused_index == 0
+
+    # ---------------- 2. A/B 裁决模式方向键与空格键晋级测试 ----------------
+    window.filter_sort_bar.set_view_mode("ab_compare")
+    assert window.comp_view.is_ab_mode is True
+    assert len(window.comp_view.cards) == 2
+
+    orig_a_stem = window.comp_view.cards[0].item.stem
+    orig_b_stem = window.comp_view.cards[1].item.stem
+    assert orig_a_stem != orig_b_stem
+    assert window.comp_view.cards[0].item.is_selected is True
+    assert window.comp_view.cards[1].item.is_selected is False
+
+    # 按空格键：必须成功将 B 晋级为标杆 A！绝不能因为二次反转而两个都落选！
+    space_ev = QKeyEvent(QEvent.KeyPress, Qt.Key_Space, Qt.NoModifier)
+    window.keyPressEvent(space_ev)
+
+    # 验证新标杆 A 为原 B 照片，且 is_selected 为 True
+    assert window.comp_view.cards[0].item.stem == orig_b_stem
+    assert window.comp_view.cards[0].item.is_selected is True
+    # 原标杆 A 自动取消精选
+    old_a_item = next(it for it in window.active_group.items if it.stem == orig_a_stem)
+    assert old_a_item.is_selected is False
+
+    # A/B 模式下 Left / Right 切换候选挑战者，严禁切换连拍组！
+    init_cand_idx = window.comp_view._cand_index
+    window.keyPressEvent(right_ev)
+    assert window.group_list.currentRow() == 0  # 依然保持在当前连拍组！
+    assert window.comp_view._cand_index >= init_cand_idx
+
+    # A/B 模式下 Up / Down 依然可以顺畅切换连拍组
+    window.keyPressEvent(down_ev)
+    assert window.group_list.currentRow() == 1
+    assert window.comp_view.is_ab_mode is True  # 依然维持在 A/B 模式
+
+    # ---------------- 3. 双轴自适应视口约束与 240px 特写区完整性测试 ----------------
+    # 验证特写质检区保持 240px 完整无缩减
+    for card in window.comp_view.cards:
+        face_boxes = [w for w in card.findChildren(QFrame) if w.height() == 240]
+        assert len(face_boxes) >= 1
+
+    # 验证 A/B 模式下居中对齐
+    assert window.comp_view.h_layout.alignment() == Qt.AlignCenter
+
+    # ---------------- 4. 内存 Buffer 零磁盘 IO 高速缓存测试 ----------------
+    dummy_crop = np.zeros((100, 100, 3), dtype=np.uint8)
+    dummy_prev = np.zeros((200, 200, 3), dtype=np.uint8)
+    ImageIO.set_face_crop_buffer("FAST_TEST", dummy_crop)
+    ImageIO.set_preview_buffer("FAST_TEST", dummy_prev)
+    assert ImageIO.get_face_crop_buffer("FAST_TEST") is not None
+    assert ImageIO.get_preview_buffer("FAST_TEST") is not None
+
 
 
 
