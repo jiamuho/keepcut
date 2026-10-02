@@ -12,14 +12,14 @@ import tempfile
 import time
 from pathlib import Path
 from typing import List, Optional, Dict
-from PySide6.QtCore import Qt, QThread, Signal, Slot, QSize, QSettings
+from PySide6.QtCore import Qt, QThread, Signal, Slot, QSize, QSettings, QEvent
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QSplitter,
     QListWidget, QListWidgetItem, QPushButton, QLabel, QComboBox,
     QProgressBar, QFileDialog, QMessageBox, QStatusBar, QToolBar,
     QDialog, QStackedWidget, QFrame, QFormLayout, QSizePolicy,
-    QToolButton, QMenu
+    QToolButton, QMenu, QApplication
 )
 
 from core.data_models import ImageItem, BurstGroup
@@ -203,6 +203,11 @@ class MainWindow(QMainWindow):
         self._init_ui()
         self.setStyleSheet(DARK_THEME_QSS)
 
+        # 注册全局事件过滤器：彻底解决子控件 (QListWidget, QPushButton 等) 焦点拦截吞噬空格与方向键的问题
+        app = QApplication.instance()
+        if app:
+            app.installEventFilter(self)
+
     def _init_ui(self):
         # 1. 顶部专业全局操作栏
         self._init_toolbar()
@@ -338,6 +343,7 @@ class MainWindow(QMainWindow):
 
         self.btn_undo = QPushButton("↩ 撤回")
         self.btn_undo.setEnabled(False)
+        self.btn_undo.setFocusPolicy(Qt.NoFocus)
         self.btn_undo.setStyleSheet("""
             QPushButton {
                 background-color: #1a1a1f;
@@ -357,6 +363,7 @@ class MainWindow(QMainWindow):
 
         self.btn_dispatch = QPushButton("导出精选")
         self.btn_dispatch.setEnabled(False)
+        self.btn_dispatch.setFocusPolicy(Qt.NoFocus)
         self.btn_dispatch.setStyleSheet("""
             QPushButton {
                 background-color: #24272f;
@@ -384,6 +391,7 @@ class MainWindow(QMainWindow):
         # 审美偏好静默小图标 (26x26px 置于顶栏最右侧边缘，不抢视线)
         self.btn_pref = QPushButton("⚙")
         self.btn_pref.setFixedSize(26, 26)
+        self.btn_pref.setFocusPolicy(Qt.NoFocus)
         self.btn_pref.setToolTip("审美偏好权重设置")
         self.btn_pref.setStyleSheet("""
             QPushButton {
@@ -502,6 +510,7 @@ class MainWindow(QMainWindow):
         sidebar_layout.addWidget(group_header)
 
         self.group_list = QListWidget()
+        self.group_list.setFocusPolicy(Qt.NoFocus)
         self.group_list.currentRowChanged.connect(self._on_group_selected)
         sidebar_layout.addWidget(self.group_list, 1)
 
@@ -1181,4 +1190,43 @@ class MainWindow(QMainWindow):
             return
         else:
             super().keyPressEvent(event)
+
+    def closeEvent(self, event):
+        app = QApplication.instance()
+        if app:
+            app.removeEventFilter(self)
+        super().closeEvent(event)
+
+    def eventFilter(self, watched, event):
+        """全局快捷键事件过滤器：彻底解决子控件 (QListWidget, QPushButton, QComboBox 等) 焦点拦截吞噬空格与方向键的问题"""
+        if event.type() in (QEvent.KeyPress, QEvent.KeyRelease):
+            # 1. 若当前存在活跃的独立模态弹窗 (如文件选择、偏好设置、提示框)，放行原生事件
+            if QApplication.activeModalWidget() is not None:
+                return super().eventFilter(watched, event)
+
+            # 2. 若当前位于相册导入启动配置页 (stack index != 1)，放行原生控件事件
+            if hasattr(self, 'stack') and self.stack.currentIndex() != 1:
+                return super().eventFilter(watched, event)
+
+            # 3. 若用户正在文本编辑框内打字输入，放行
+            from PySide6.QtWidgets import QLineEdit, QTextEdit, QPlainTextEdit
+            if isinstance(watched, (QLineEdit, QTextEdit, QPlainTextEdit)):
+                return super().eventFilter(watched, event)
+
+            key = event.key()
+            is_shortcut_key = key in (
+                Qt.Key_Space, Qt.Key_Return,
+                Qt.Key_Up, Qt.Key_Down, Qt.Key_Left, Qt.Key_Right,
+                Qt.Key_PageUp, Qt.Key_PageDown,
+                Qt.Key_Escape,
+                Qt.Key_0, Qt.Key_1, Qt.Key_2, Qt.Key_3, Qt.Key_4,
+                Qt.Key_5, Qt.Key_6, Qt.Key_7, Qt.Key_8, Qt.Key_9
+            ) or (key == Qt.Key_Z and (event.modifiers() & Qt.ControlModifier))
+
+            if is_shortcut_key:
+                if event.type() == QEvent.KeyPress:
+                    self.keyPressEvent(event)
+                return True
+
+        return super().eventFilter(watched, event)
 

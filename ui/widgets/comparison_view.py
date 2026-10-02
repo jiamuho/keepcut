@@ -177,6 +177,7 @@ class PhotoCardWidget(QFrame):
 
         self.toggle_btn = QPushButton("设为精选")
         self.toggle_btn.setFixedHeight(22)
+        self.toggle_btn.setFocusPolicy(Qt.NoFocus)
         self.toggle_btn.setCursor(Qt.PointingHandCursor)
         self.toggle_btn.clicked.connect(self._on_toggle)
         bottom_bar.addWidget(self.toggle_btn)
@@ -548,6 +549,7 @@ class GroupComparisonWidget(QWidget):
 
         self.btn_prev_page = QPushButton("◀ 上一页")
         self.btn_prev_page.setFixedHeight(22)
+        self.btn_prev_page.setFocusPolicy(Qt.NoFocus)
         self.btn_prev_page.clicked.connect(self._on_prev_page)
 
         self.lbl_page_info = QLabel("共 0 张照片")
@@ -557,11 +559,13 @@ class GroupComparisonWidget(QWidget):
         self.btn_promote.setObjectName("btn_promote")
         self.btn_promote.setFixedHeight(22)
         self.btn_promote.setCursor(Qt.PointingHandCursor)
+        self.btn_promote.setFocusPolicy(Qt.NoFocus)
         self.btn_promote.clicked.connect(self.promote_candidate)
         self.btn_promote.hide()
 
         self.btn_next_page = QPushButton("下一页 ▶")
         self.btn_next_page.setFixedHeight(22)
+        self.btn_next_page.setFocusPolicy(Qt.NoFocus)
         self.btn_next_page.clicked.connect(self._on_next_page)
 
         dock_layout.addWidget(self.btn_prev_page)

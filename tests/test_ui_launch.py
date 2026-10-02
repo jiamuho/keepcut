@@ -760,6 +760,112 @@ def test_arrow_keys_orthogonality_ab_promotion_and_dual_axis_containment(qapp, t
     assert ImageIO.get_preview_buffer("FAST_TEST") is not None
 
 
+def test_global_keyboard_event_filter_and_space_key_when_widgets_focused(qapp, tmp_path):
+    """测试全局事件过滤器：当子控件 (QListWidget, QPushButton, QComboBox) 具有焦点时，按下空格和方向键能够 100% 触发全局快捷键且不被子控件吞噬"""
+    from PIL import Image
+    import numpy as np
+    from datetime import datetime, timedelta
+    from PySide6.QtCore import QEvent
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtWidgets import QLineEdit
+
+    window = MainWindow()
+    window.show()
+
+    # 构造模拟数据并进入工作台
+    base_time = datetime(2026, 10, 1, 12, 0, 0)
+    items_g1 = []
+    for i in range(3):
+        p = tmp_path / f"FLAT_{i}.jpg"
+        Image.fromarray(np.zeros((60, 60, 3), dtype=np.uint8)).save(p)
+        it = ImageItem(stem=f"FLAT_{i}", jpg_path=p)
+        it.exif.capture_time = base_time + timedelta(seconds=i * 0.5)
+        it.final_score = 90.0 - i * 5
+        items_g1.append(it)
+
+    items_g2 = []
+    for i in range(2):
+        p = tmp_path / f"GRP2_{i}.jpg"
+        Image.fromarray(np.zeros((60, 60, 3), dtype=np.uint8)).save(p)
+        it = ImageItem(stem=f"GRP2_{i}", jpg_path=p)
+        it.exif.capture_time = base_time + timedelta(seconds=60 + i * 0.5)
+        it.final_score = 80.0 - i * 5
+        items_g2.append(it)
+
+    g1 = BurstGroup(group_id="G1", items=items_g1)
+    g2 = BurstGroup(group_id="G2", items=items_g2)
+    window.items = items_g1 + items_g2
+    window.groups = [g1, g2]
+
+    # 触发分析完成切入工作台
+    window._on_analysis_finished(window.items, window.groups)
+    assert window.stack.currentIndex() == 1
+    assert window.group_list.count() == 2
+
+    # 1. 验证焦点在 QListWidget 时，空格键依然能触发当前卡片精选切换
+    window.group_list.setFocus()
+    assert window.comp_view._focused_index == 0
+    orig_status = items_g1[0].is_selected
+
+    # 通过 QApplication.sendEvent 向当前具有焦点的 group_list 发送 Key_Space
+    ev_press = QKeyEvent(QEvent.KeyPress, Qt.Key_Space, Qt.NoModifier)
+    ev_release = QKeyEvent(QEvent.KeyRelease, Qt.Key_Space, Qt.NoModifier)
+    qapp.sendEvent(window.group_list, ev_press)
+    qapp.sendEvent(window.group_list, ev_release)
+
+    assert items_g1[0].is_selected is not orig_status, "空格键未能触发卡片精选切换！"
+
+    # 再次按空格键，取反应恢复
+    qapp.sendEvent(window.group_list, ev_press)
+    qapp.sendEvent(window.group_list, ev_release)
+    assert items_g1[0].is_selected is orig_status, "第二次按空格键未能恢复状态！"
+
+    # 2. 验证焦点在 QListWidget 时，方向键被精准分流：
+    # Right 移动卡片焦点，不切换组
+    ev_right = QKeyEvent(QEvent.KeyPress, Qt.Key_Right, Qt.NoModifier)
+    qapp.sendEvent(window.group_list, ev_right)
+    assert window.group_list.currentRow() == 0, "Right 键误切了组！"
+    assert window.comp_view._focused_index == 1
+
+    # 在焦点卡片 1 上按空格
+    orig_card1_status = items_g1[1].is_selected
+    qapp.sendEvent(window.group_list, ev_press)
+    qapp.sendEvent(window.group_list, ev_release)
+    assert items_g1[1].is_selected is not orig_card1_status
+
+    # Down 切换连拍组
+    ev_down = QKeyEvent(QEvent.KeyPress, Qt.Key_Down, Qt.NoModifier)
+    qapp.sendEvent(window.group_list, ev_down)
+    assert window.group_list.currentRow() == 1, "Down 键未能切换到组 2！"
+
+    # 3. 验证 A/B 裁决模式下焦点在子按钮时，空格键依然能晋级候选 B
+    window.group_list.setCurrentRow(0)
+    window.filter_sort_bar.set_view_mode("ab_compare")
+    assert window.comp_view.is_ab_mode is True
+
+    orig_a = window.comp_view.cards[0].item.stem
+    orig_b = window.comp_view.cards[1].item.stem
+
+    # 将焦点设置在某个按钮上，例如 btn_undo
+    window.btn_undo.setFocus()
+    qapp.sendEvent(window.btn_undo, ev_press)
+    qapp.sendEvent(window.btn_undo, ev_release)
+
+    # 验证 B 成功晋级为 A
+    assert window.comp_view.cards[0].item.stem == orig_b, "A/B 模式下空格键未能将 B 晋级为标杆 A！"
+
+    # 4. 验证在输入框打字时，空格键正常输入，不触发全局快捷键
+    edit = QLineEdit(window)
+    edit.show()
+    edit.setFocus()
+    edit_space = QKeyEvent(QEvent.KeyPress, Qt.Key_Space, Qt.NoModifier, text=" ")
+    qapp.sendEvent(edit, edit_space)
+    assert edit.text() == " "
+
+    window.close()
+
+
+
 
 
 
