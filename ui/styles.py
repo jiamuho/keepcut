@@ -1,188 +1,192 @@
 """
-Obsidian Studio Pro 黑曜石专业摄影工坊设计系统样式表
-对标 Aftershoot / Narrative Select / Lightroom Pro 顶级商业选片软件
-采用低饱和深石墨灰、暗夜曜石黑与低明度翡翠绿，极具呼吸感与专业护眼质感
+Obsidian Neutral Studio 专业摄影工坊设计系统样式表 (V2 纯中性黑灰版)
+严守 Lightroom Classic / Capture One Pro 顶级商业选片工具设计规范：
+1. 95% 纯中性黑灰色阶，彻底消除高饱和彩虹发光外框与彩色进度条，画布神圣，界面隐形；
+2. 3px ~ 4px 工业微圆角，告别移动端气泡玩具感；
+3. 平整深灰选区色块 (#242428) 与 2px 极细微光指示线，彻底消灭孤立浮空绿色线框盒；
+4. 4px 极简悬浮圆角暗色微型滚动条，与深色工作台浑然一体。
 """
 
 DARK_THEME_QSS = """
 /* 全局基础设置 */
 QMainWindow, QDialog {
-    background-color: #0c0d10;
-    color: #e2e8f0;
+    background-color: #0e0e11;
+    color: #e4e4e7;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
 }
 
 QWidget {
     background-color: transparent;
-    color: #cbd5e1;
-    font-size: 13px;
-    selection-background-color: #047857;
+    color: #a1a1aa;
+    font-size: 12px;
+    selection-background-color: #27272a;
     selection-color: #ffffff;
 }
 
-/* 顶部专业控制栏 */
+/* 顶部专业控制栏 (40px 极简通透) */
 QToolBar {
-    background-color: #121419;
-    border-bottom: 1px solid #1e222b;
-    padding: 8px 16px;
-    spacing: 12px;
+    background-color: #141417;
+    border-bottom: 1px solid #1e1e22;
+    padding: 6px 14px;
+    spacing: 10px;
 }
 
 QToolBar::separator {
-    background-color: #242936;
+    background-color: #242429;
     width: 1px;
-    margin: 4px 8px;
+    margin: 4px 6px;
 }
 
-/* 按钮通用高级微质感 */
+/* 按钮通用工业微质感 (3px 微圆角) */
 QPushButton {
-    background-color: #1e222a;
-    border: 1px solid #2d3340;
-    border-radius: 6px;
-    padding: 5px 14px;
-    color: #e2e8f0;
+    background-color: #1c1c20;
+    border: 1px solid #28282e;
+    border-radius: 3px;
+    padding: 4px 12px;
+    color: #d4d4d8;
     font-weight: 500;
 }
 
 QPushButton:hover {
-    background-color: #282e3b;
-    border-color: #3f4759;
+    background-color: #26262c;
+    border-color: #383842;
     color: #ffffff;
 }
 
 QPushButton:pressed {
-    background-color: #171a20;
-    border-color: #242936;
+    background-color: #16161a;
+    border-color: #202026;
 }
 
 QPushButton:disabled {
-    background-color: #14161c;
-    border-color: #1f232d;
-    color: #4b5563;
+    background-color: #121215;
+    border-color: #1a1a1e;
+    color: #52525b;
 }
 
-/* 核心行动高亮大按钮 (一键分流) */
+/* 核心分流导出按钮 (沉稳工业深色，杜绝高饱和纯绿) */
 QPushButton#action_btn {
-    background-color: #059669;
-    border: 1px solid #10b981;
+    background-color: #24272f;
+    border: 1px solid #3b82f6;
     color: #ffffff;
     font-weight: 600;
-    padding: 7px 18px;
-    border-radius: 6px;
+    padding: 5px 16px;
+    border-radius: 3px;
 }
 
 QPushButton#action_btn:hover {
-    background-color: #10b981;
-    border-color: #34d399;
+    background-color: #2d323c;
+    border-color: #60a5fa;
 }
 
 QPushButton#action_btn:pressed {
-    background-color: #047857;
+    background-color: #1d2026;
 }
 
 QPushButton#action_btn:disabled {
-    background-color: #1a2722;
-    border-color: #17382c;
-    color: #4d7a68;
+    background-color: #16181e;
+    border-color: #232730;
+    color: #52525b;
 }
 
 /* 下拉框与微调框 */
 QComboBox, QSpinBox {
-    background-color: #181b22;
-    border: 1px solid #2d3340;
-    border-radius: 6px;
-    padding: 5px 10px;
-    color: #e2e8f0;
+    background-color: #18181c;
+    border: 1px solid #28282e;
+    border-radius: 3px;
+    padding: 4px 8px;
+    color: #e4e4e7;
 }
 
 QComboBox:hover, QSpinBox:hover {
-    border-color: #059669;
+    border-color: #3f3f46;
 }
 
 QComboBox::drop-down {
     border: none;
-    width: 20px;
+    width: 18px;
 }
 
 QComboBox QAbstractItemView {
-    background-color: #181b22;
-    border: 1px solid #2d3340;
-    border-radius: 6px;
-    color: #e2e8f0;
-    selection-background-color: #11261f;
-    selection-color: #34d399;
+    background-color: #18181c;
+    border: 1px solid #28282e;
+    border-radius: 3px;
+    color: #e4e4e7;
+    selection-background-color: #27272a;
+    selection-color: #ffffff;
 }
 
-/* 连拍组高密度专业数据列表 */
+/* 连拍组专业目录列表 (彻底消灭浮空绿色线框盒，改为平整深灰选区 + 左侧指示线) */
 QListWidget {
-    background-color: #121419;
-    border: 1px solid #1e222b;
-    border-radius: 8px;
+    background-color: #141417;
+    border: 1px solid #1e1e22;
+    border-radius: 4px;
     outline: none;
-    padding: 4px;
+    padding: 2px;
 }
 
 QListWidget::item {
-    padding: 7px 12px;
-    border-radius: 6px;
-    margin: 2px 2px;
-    color: #94a3b8;
+    padding: 6px 10px;
+    border-radius: 3px;
+    margin: 1px 2px;
+    color: #a1a1aa;
     font-size: 12px;
-    border: 1px solid transparent;
+    border: none;
+    border-left: 2px solid transparent;
 }
 
 QListWidget::item:hover {
-    background-color: #1a1e27;
-    color: #e2e8f0;
+    background-color: #1c1c21;
+    color: #e4e4e7;
 }
 
 QListWidget::item:selected {
-    background-color: #10241b;
-    border: 1px solid #059669;
+    background-color: #242428;
     color: #ffffff;
     font-weight: 600;
+    border-left: 2px solid #e4e4e7;
 }
 
-/* 进度条 */
+/* 进度条 (细微中性) */
 QProgressBar {
-    background-color: #181b22;
-    border: 1px solid #282d38;
-    border-radius: 4px;
+    background-color: #18181c;
+    border: 1px solid #242429;
+    border-radius: 2px;
     text-align: center;
-    color: #94a3b8;
-    font-size: 11px;
+    color: #71717a;
+    font-size: 10px;
 }
 
 QProgressBar::chunk {
-    background-color: #059669;
-    border-radius: 3px;
+    background-color: #3f3f46;
+    border-radius: 2px;
 }
 
 /* 底部状态栏 */
 QStatusBar {
-    background-color: #0c0d10;
-    border-top: 1px solid #1c2029;
-    color: #64748b;
-    padding: 3px 12px;
-    font-size: 12px;
+    background-color: #0e0e11;
+    border-top: 1px solid #1a1a1e;
+    color: #71717a;
+    padding: 2px 10px;
+    font-size: 11px;
 }
 
-/* 6px 极简悬浮圆角暗色滚动条 (对标顶级商业软件) */
+/* 4px 极简悬浮圆角暗色微型滚动条 (完全融入中性灰背景) */
 QScrollBar:vertical {
     border: none;
     background: transparent;
-    width: 6px;
-    margin: 0px 0px 0px 0px;
+    width: 4px;
+    margin: 0px;
 }
 
 QScrollBar::handle:vertical {
-    background: #2b303d;
-    min-height: 24px;
-    border-radius: 3px;
+    background: #2a2a30;
+    min-height: 20px;
+    border-radius: 2px;
 }
 
 QScrollBar::handle:vertical:hover {
-    background: #42495b;
+    background: #3f3f48;
 }
 
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
@@ -198,18 +202,18 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
 QScrollBar:horizontal {
     border: none;
     background: transparent;
-    height: 6px;
-    margin: 0px 0px 0px 0px;
+    height: 4px;
+    margin: 0px;
 }
 
 QScrollBar::handle:horizontal {
-    background: #2b303d;
-    min-width: 24px;
-    border-radius: 3px;
+    background: #2a2a30;
+    min-width: 20px;
+    border-radius: 2px;
 }
 
 QScrollBar::handle:horizontal:hover {
-    background: #42495b;
+    background: #3f3f48;
 }
 
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
@@ -224,7 +228,7 @@ QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {
 
 /* 分割器手柄 */
 QSplitter::handle {
-    background-color: #1a1e27;
+    background-color: #1a1a1e;
 }
 
 QSplitter::handle:horizontal {
@@ -235,13 +239,13 @@ QSplitter::handle:vertical {
     height: 1px;
 }
 
-/* 提示悬浮泡泡 Tooltip */
+/* 提示悬浮 Tooltip */
 QToolTip {
-    background-color: #1e222a;
-    color: #f1f5f9;
-    border: 1px solid #333a4a;
-    border-radius: 5px;
-    padding: 5px 9px;
+    background-color: #1c1c20;
+    color: #e4e4e7;
+    border: 1px solid #2e2e36;
+    border-radius: 3px;
+    padding: 4px 8px;
     font-size: 11px;
 }
 """

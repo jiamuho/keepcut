@@ -139,51 +139,51 @@ class PolicyOptionCard(QFrame):
 
     def update_style(self):
         if self.is_selected:
-            # 选中状态：高亮翡翠绿粗边框 + 沉稳暗绿背景 + 纯白粗体标题
+            # 选中状态：中性深灰底色 + 1px 白色细线高亮
             self.setStyleSheet("""
                 QFrame {
-                    background-color: #12281e;
-                    border: 2px solid #10b981;
-                    border-radius: 8px;
+                    background-color: #202026;
+                    border: 1px solid #e4e4e7;
+                    border-radius: 3px;
                 }
             """)
             self.indicator_label.setText("●")
-            self.indicator_label.setStyleSheet("color: #10b981; font-size: 18px; font-weight: bold; border: none; background: transparent;")
-            self.title_label.setStyleSheet("color: #ffffff; font-size: 13px; font-weight: bold; border: none; background: transparent;")
-            self.sub_label.setStyleSheet("color: #6ee7b7; font-size: 11px; border: none; background: transparent;")
+            self.indicator_label.setStyleSheet("color: #ffffff; font-size: 16px; font-weight: bold; border: none; background: transparent;")
+            self.title_label.setStyleSheet("color: #ffffff; font-size: 12px; font-weight: 600; border: none; background: transparent;")
+            self.sub_label.setStyleSheet("color: #a1a1aa; font-size: 11px; border: none; background: transparent;")
             self.tag_label.setStyleSheet("""
-                background-color: #164e39;
-                color: #34d399;
+                background-color: #27272a;
+                color: #e4e4e7;
                 font-size: 11px;
-                font-weight: bold;
-                border: 1px solid #10b981;
-                border-radius: 4px;
-                padding: 2px 8px;
+                font-weight: 500;
+                border: 1px solid #3f3f46;
+                border-radius: 2px;
+                padding: 2px 6px;
             """)
         else:
-            # 未选中状态：低饱和深灰背景 + 柔和灰字
+            # 未选中状态：纯粹中性微暗底色
             self.setStyleSheet("""
                 QFrame {
-                    background-color: #191c23;
-                    border: 1px solid #2e3442;
-                    border-radius: 8px;
+                    background-color: #141417;
+                    border: 1px solid #202026;
+                    border-radius: 3px;
                 }
                 QFrame:hover {
-                    background-color: #212530;
-                    border-color: #4b5563;
+                    background-color: #1a1a1f;
+                    border-color: #2e2e36;
                 }
             """)
             self.indicator_label.setText("○")
-            self.indicator_label.setStyleSheet("color: #64748b; font-size: 16px; border: none; background: transparent;")
-            self.title_label.setStyleSheet("color: #cbd5e1; font-size: 13px; font-weight: 500; border: none; background: transparent;")
-            self.sub_label.setStyleSheet("color: #64748b; font-size: 11px; border: none; background: transparent;")
+            self.indicator_label.setStyleSheet("color: #52525b; font-size: 14px; border: none; background: transparent;")
+            self.title_label.setStyleSheet("color: #a1a1aa; font-size: 12px; font-weight: 400; border: none; background: transparent;")
+            self.sub_label.setStyleSheet("color: #52525b; font-size: 11px; border: none; background: transparent;")
             self.tag_label.setStyleSheet("""
-                background-color: #232834;
-                color: #94a3b8;
+                background-color: transparent;
+                color: #52525b;
                 font-size: 11px;
-                border: 1px solid #374151;
-                border-radius: 4px;
-                padding: 2px 8px;
+                border: 1px solid #202026;
+                border-radius: 2px;
+                padding: 2px 6px;
             """)
 
     def mousePressEvent(self, event):
@@ -397,56 +397,56 @@ class ProjectSetupWidget(QWidget):
 
         # 3. 统计指标胶囊
         stats_box = QHBoxLayout()
-        stats_box.setSpacing(12)
+        stats_box.setSpacing(10)
 
-        self.pill_jpg = QLabel("📸 待选照片: 0 张")
+        self.pill_jpg = QLabel("待选照片: 0 张")
         self.pill_jpg.setStyleSheet("""
-            background-color: #172535;
-            color: #38bdf8;
-            border: 1px solid #0369a1;
-            border-radius: 6px;
-            padding: 6px 12px;
-            font-size: 12px;
-            font-weight: 600;
+            background-color: #161619;
+            color: #d4d4d8;
+            border: 1px solid #242429;
+            border-radius: 3px;
+            padding: 5px 12px;
+            font-size: 11px;
+            font-weight: 500;
         """)
         stats_box.addWidget(self.pill_jpg)
 
-        self.pill_raw = QLabel("🎞️ 配对 RAW: 0 份")
+        self.pill_raw = QLabel("配对 RAW: 0 份")
         self.pill_raw.setStyleSheet("""
-            background-color: #281d38;
-            color: #c084fc;
-            border: 1px solid #7e22ce;
-            border-radius: 6px;
-            padding: 6px 12px;
-            font-size: 12px;
-            font-weight: 600;
+            background-color: #161619;
+            color: #a1a1aa;
+            border: 1px solid #242429;
+            border-radius: 3px;
+            padding: 5px 12px;
+            font-size: 11px;
+            font-weight: 500;
         """)
         stats_box.addWidget(self.pill_raw)
         card_layout.addLayout(stats_box)
 
         # 4. 高辨识度分段卡片式每组保留策略
         policy_header = QLabel("连拍每组保留策略:")
-        policy_header.setStyleSheet("color: #cbd5e1; font-weight: bold; font-size: 13px; border: none; background: transparent;")
+        policy_header.setStyleSheet("color: #a1a1aa; font-weight: 600; font-size: 12px; border: none; background: transparent;")
         card_layout.addWidget(policy_header)
 
         self.policy_cards: List[PolicyOptionCard] = []
 
         card_top1 = PolicyOptionCard(
             0,
-            "★ 极致精选 (推荐)",
+            "极致精选 (推荐)",
             "每组仅保留 1 张焦点与神态最完美的照片",
             "每组 1 张"
         )
         card_top2 = PolicyOptionCard(
             1,
-            "👥 优选备用",
-            "每组保留 Top 2，为客户挑片留出备选空间",
+            "优选备用",
+            "每组保留 Top 2，为挑片留出备选空间",
             "每组 2 张"
         )
         card_dynamic = PolicyOptionCard(
             2,
-            "⚡ 智能动态分差",
-            "当第 2 名微表情极佳且分差 < 3% 时自动同时双选",
+            "智能动态分差",
+            "当第 2 名微表情极佳且分差 < 3% 时自动同时保留",
             "动态 1~2 张"
         )
 
@@ -461,7 +461,7 @@ class ProjectSetupWidget(QWidget):
         # 4.2 连拍聚合程度 (相似度容差调节)
         cluster_row = QHBoxLayout()
         cluster_header = QLabel("连拍聚合度 (容差):")
-        cluster_header.setStyleSheet("color: #cbd5e1; font-weight: bold; font-size: 13px; border: none; background: transparent;")
+        cluster_header.setStyleSheet("color: #a1a1aa; font-weight: 600; font-size: 12px; border: none; background: transparent;")
         cluster_row.addWidget(cluster_header)
         cluster_row.addStretch()
 
@@ -478,48 +478,51 @@ class ProjectSetupWidget(QWidget):
         prog_layout.setSpacing(4)
 
         self.lbl_progress_step = QLabel("准备开始分析...")
-        self.lbl_progress_step.setStyleSheet("color: #38bdf8; font-size: 11px; font-weight: 500;")
+        self.lbl_progress_step.setStyleSheet("color: #a1a1aa; font-size: 11px; font-weight: 400;")
         prog_layout.addWidget(self.lbl_progress_step)
 
         self.progress_bar = QProgressBar()
-        self.progress_bar.setFixedHeight(10)
+        self.progress_bar.setFixedHeight(6)
         self.progress_bar.setStyleSheet("""
             QProgressBar {
-                background-color: #111827;
-                border-radius: 5px;
+                background-color: #141417;
+                border: 1px solid #202026;
+                border-radius: 3px;
                 text-align: center;
             }
             QProgressBar::chunk {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #10b981, stop:1 #38bdf8);
-                border-radius: 5px;
+                background-color: #3b82f6;
+                border-radius: 2px;
             }
         """)
         prog_layout.addWidget(self.progress_bar)
         self.progress_container.setVisible(False)
         card_layout.addWidget(self.progress_container)
 
-        # 6. 核心启动大按钮
-        self.btn_start = QPushButton("⚡ 开始智能选片 (一键全自动)")
-        self.btn_start.setFixedHeight(44)
+        # 6. 核心启动按钮 (专业深色，杜绝高饱和纯绿)
+        self.btn_start = QPushButton("开始智能选片")
+        self.btn_start.setFixedHeight(38)
         self.btn_start.setCursor(Qt.PointingHandCursor)
         self.btn_start.setStyleSheet("""
             QPushButton {
-                background-color: #10b981;
-                border: none;
-                border-radius: 8px;
+                background-color: #24272f;
+                border: 1px solid #3b82f6;
+                border-radius: 3px;
                 color: #ffffff;
-                font-size: 14px;
-                font-weight: bold;
+                font-size: 13px;
+                font-weight: 600;
             }
             QPushButton:hover {
-                background-color: #059669;
+                background-color: #2d323c;
+                border-color: #60a5fa;
             }
             QPushButton:pressed {
-                background-color: #047857;
+                background-color: #1d2026;
             }
             QPushButton:disabled {
-                background-color: #374151;
-                color: #9ca3af;
+                background-color: #16181e;
+                border-color: #232730;
+                color: #52525b;
             }
         """)
         self.btn_start.clicked.connect(self._on_start_clicked)
@@ -556,12 +559,12 @@ class ProjectSetupWidget(QWidget):
 
         name = folder.name if folder else "照片相册"
         path_str = str(folder.resolve()) if folder else ""
-        self.lbl_folder_name.setText(f"📁 {name}")
+        self.lbl_folder_name.setText(name)
         self.lbl_folder_path.setText(path_str)
-        self.pill_jpg.setText(f"📸 待选照片: {total_jpg} 张")
+        self.pill_jpg.setText(f"待选照片: {total_jpg} 张")
 
         ext_suffix = f" ({raw_exts})" if raw_exts else ""
-        self.pill_raw.setText(f"🎞️ 配对 RAW: {total_raw} 份{ext_suffix}")
+        self.pill_raw.setText(f"配对 RAW: {total_raw} 份{ext_suffix}")
 
         # 载入相册封面堆叠缩略图
         cover_pixmap = None
@@ -571,7 +574,7 @@ class ProjectSetupWidget(QWidget):
 
         self.progress_container.setVisible(False)
         self.btn_start.setEnabled(True)
-        self.btn_start.setText(f"⚡ 开始智能选片 ({total_jpg} 张)")
+        self.btn_start.setText(f"开始智能选片 ({total_jpg} 张)")
         self.stack.setCurrentIndex(1)
 
     def set_analyzing(self, is_running: bool, step_desc: str = "", progress_pct: int = 0):
@@ -583,7 +586,7 @@ class ProjectSetupWidget(QWidget):
             self.lbl_progress_step.setText(step_desc)
             self.progress_bar.setValue(progress_pct)
         else:
-            self.btn_start.setText(f"⚡ 开始智能选片 ({self.total_jpg} 张)")
+            self.btn_start.setText(f"开始智能选片 ({self.total_jpg} 张)")
 
     def _on_cluster_tolerance_changed(self, mode: str):
         """用户切换连拍聚合度"""

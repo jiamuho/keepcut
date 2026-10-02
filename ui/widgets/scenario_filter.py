@@ -1,46 +1,38 @@
 """
-商业级专业分类集导航列表 (Pro Collection List Filter)
-对标 Lightroom / Capture One 左侧相册收藏集交互标准：
-整行通栏卡片排布、左右两端对齐、独立数值徽章胶囊，
-彻底杜绝多字符截断问题，完美支持高 DPI 缩放与千位级照片计数。
+商业级专业分类集导航列表 (Pro Collection List Filter) - V2 纯中性黑灰版
+对标 Capture One 目录收藏集与 Lightroom 交互规范：
+1. 废除青色发光边框与粗边框，采用平整深灰选区色块 (#242428) 与 2px 极细左侧指示线；
+2. 右侧数值纯净平铺，无多余药丸外框与阴影；
+3. 彻底杜绝文字截断，完美兼容高 DPI 缩放。
 """
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QButtonGroup, QFrame
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QButtonGroup
 )
 
 
 class ScenarioCollectionItem(QPushButton):
-    """单行分类集卡片 (整行通栏，左侧图标文字，右侧数值徽章)"""
-    def __init__(self, icon_str: str, title: str, badge_type: str = "default", parent=None):
+    """单行分类集卡片 (平整深灰选区 + 左侧极细指示线 + 右侧纯净数值)"""
+    def __init__(self, prefix_symbol: str, title: str, parent=None):
         super().__init__(parent)
         self.setCheckable(True)
-        self.setFixedHeight(34)
+        self.setFixedHeight(30)
         self.setCursor(Qt.PointingHandCursor)
-        self.badge_type = badge_type
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(10, 0, 10, 0)
         layout.setSpacing(6)
 
-        prefix = f"{icon_str} " if icon_str else ""
+        prefix = f"{prefix_symbol} " if prefix_symbol else ""
         self.lbl_title = QLabel(f"{prefix}{title}")
-        self.lbl_title.setStyleSheet("background: transparent; font-size: 12px; font-weight: 500;")
+        self.lbl_title.setStyleSheet("background: transparent; font-size: 12px; font-weight: 400; border: none;")
         layout.addWidget(self.lbl_title)
 
         layout.addStretch()
 
         self.badge = QLabel("0")
-        self.badge.setStyleSheet("""
-            background-color: #1a1e26;
-            color: #94a3b8;
-            font-size: 11px;
-            font-weight: 600;
-            padding: 2px 8px;
-            border-radius: 4px;
-            border: 1px solid #282e3b;
-        """)
+        self.badge.setStyleSheet("background: transparent; color: #71717a; font-size: 11px; font-weight: 400; border: none;")
         layout.addWidget(self.badge)
 
         self._apply_style(False)
@@ -50,67 +42,30 @@ class ScenarioCollectionItem(QPushButton):
 
     def _apply_style(self, checked: bool):
         if checked:
-            if self.badge_type == "success":    # 精选
-                bg = "#0f231b"
-                border = "#059669"
-                txt_col = "#34d399"
-                badge_bg = "#16382b"
-                badge_col = "#6ee7b7"
-                badge_border = "#059669"
-            elif self.badge_type == "danger":   # 淘汰
-                bg = "#221417"
-                border = "#9f1239"
-                txt_col = "#fca5a5"
-                badge_bg = "#381a20"
-                badge_col = "#fda4af"
-                badge_border = "#9f1239"
-            else:                              # 全部
-                bg = "#121d28"
-                border = "#0284c7"
-                txt_col = "#38bdf8"
-                badge_bg = "#1b2c3d"
-                badge_col = "#7dd3fc"
-                badge_border = "#0284c7"
-
-            self.setStyleSheet(f"""
-                QPushButton {{
-                    background-color: {bg};
-                    border: 1px solid {border};
-                    border-radius: 6px;
-                }}
+            self.setStyleSheet("""
+                QPushButton {
+                    background-color: #242428;
+                    border: none;
+                    border-left: 2px solid #e4e4e7;
+                    border-radius: 2px;
+                }
             """)
-            self.lbl_title.setStyleSheet(f"color: {txt_col}; font-weight: bold; font-size: 12px; background: transparent;")
-            self.badge.setStyleSheet(f"""
-                background-color: {badge_bg};
-                color: {badge_col};
-                font-weight: bold;
-                font-size: 11px;
-                padding: 2px 8px;
-                border-radius: 4px;
-                border: 1px solid {badge_border};
-            """)
+            self.lbl_title.setStyleSheet("color: #ffffff; font-weight: 600; font-size: 12px; background: transparent; border: none;")
+            self.badge.setStyleSheet("color: #a1a1aa; font-weight: 500; font-size: 11px; background: transparent; border: none;")
         else:
             self.setStyleSheet("""
-                QPushButton {{
-                    background-color: #14171d;
-                    border: 1px solid #1f232d;
-                    border-radius: 6px;
-                }}
-                QPushButton:hover {{
-                    background-color: #1c2029;
-                    border-color: #2c3240;
-                }}
+                QPushButton {
+                    background-color: transparent;
+                    border: none;
+                    border-left: 2px solid transparent;
+                    border-radius: 2px;
+                }
+                QPushButton:hover {
+                    background-color: #1a1a1f;
+                }
             """)
-            self.lbl_title.setStyleSheet("color: #94a3b8; font-size: 12px; font-weight: 500; background: transparent;")
-            self.badge.setStyleSheet("""
-                background-color: #1a1e26;
-                color: #64748b;
-                font-size: 11px;
-                font-weight: 500;
-                padding: 2px 8px;
-                border-radius: 4px;
-                border: 1px solid #242936;
-            """)
+            self.lbl_title.setStyleSheet("color: #a1a1aa; font-size: 12px; font-weight: 400; background: transparent; border: none;")
+            self.badge.setStyleSheet("color: #52525b; font-size: 11px; font-weight: 400; background: transparent; border: none;")
 
     def setChecked(self, checked: bool):
         super().setChecked(checked)
@@ -118,7 +73,7 @@ class ScenarioCollectionItem(QPushButton):
 
 
 class ScenarioFilterWidget(QWidget):
-    """商业级分类集导航列表 (整行通栏纵向排布，彻底告别截断)"""
+    """商业级分类集导航列表 (整行通栏纯中性黑灰排布)"""
     filter_changed = Signal(int)  # 0: 全部, 1: 精选, 2: 淘汰
 
     def __init__(self, parent=None):
@@ -129,14 +84,14 @@ class ScenarioFilterWidget(QWidget):
     def _init_ui(self):
         main_layout = QVBoxLayout(self)
         main_layout.setContentsMargins(0, 0, 0, 0)
-        main_layout.setSpacing(4)
+        main_layout.setSpacing(3)
 
         self.btn_group = QButtonGroup(self)
         self.btn_group.setExclusive(True)
 
-        self.card_all = ScenarioCollectionItem("📁", "全部照片", "default", self)
-        self.card_selected = ScenarioCollectionItem("★", "智能精选", "success", self)
-        self.card_vetoed = ScenarioCollectionItem("❌", "淘汰照片", "danger", self)
+        self.card_all = ScenarioCollectionItem("", "全部照片", self)
+        self.card_selected = ScenarioCollectionItem("★", "智能精选", self)
+        self.card_vetoed = ScenarioCollectionItem("✕", "淘汰照片", self)
 
         self.btn_group.addButton(self.card_all, 0)
         self.btn_group.addButton(self.card_selected, 1)

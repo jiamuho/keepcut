@@ -226,25 +226,27 @@ class MainWindow(QMainWindow):
         self._init_statusbar()
 
     def _init_toolbar(self):
-        """顶部全局导航与操作栏 (Obsidian Studio Pro 简约通透)"""
+        """顶部全局导航与操作栏 (Obsidian Neutral Studio 纯中性黑灰通透排布)"""
         self.toolbar = QToolBar("全局操作栏")
         self.toolbar.setMovable(False)
         self.addToolBar(self.toolbar)
 
         # 更换相册
-        self.btn_back_setup = QPushButton("📁 更换相册")
+        self.btn_back_setup = QPushButton("← 更换相册")
         self.btn_back_setup.setStyleSheet("""
             QPushButton {
-                background-color: #1a1e27;
-                color: #e2e8f0;
-                border: 1px solid #282f3d;
-                border-radius: 6px;
-                padding: 4px 12px;
-                font-size: 12px;
+                background-color: #1a1a1f;
+                color: #d4d4d8;
+                border: 1px solid #28282e;
+                border-radius: 3px;
+                padding: 4px 10px;
+                font-size: 11px;
+                font-weight: 500;
             }
             QPushButton:hover {
-                background-color: #242b38;
-                border-color: #059669;
+                background-color: #24242c;
+                border-color: #3f3f46;
+                color: #ffffff;
             }
         """)
         self.btn_back_setup.clicked.connect(self._on_back_to_setup)
@@ -252,22 +254,34 @@ class MainWindow(QMainWindow):
 
         self.toolbar.addSeparator()
 
-        # 相册名称
+        # 相册名称 (沉稳主标题)
         self.lbl_album_title = QLabel("尚未导入相册")
-        self.lbl_album_title.setStyleSheet("font-size: 13px; font-weight: bold; color: #f1f5f9; padding-left: 8px;")
+        self.lbl_album_title.setStyleSheet("font-size: 12px; font-weight: 600; color: #f4f4f5; padding-left: 4px;")
         self.toolbar.addWidget(self.lbl_album_title)
 
-        # 结果统计胶囊 (低饱和度沉稳配色)
-        self.badge_all = QLabel("全部: 0")
-        self.badge_all.setStyleSheet("color: #94a3b8; font-size: 11px; padding: 2px 10px; margin-left: 12px; background-color: #161922; border: 1px solid #232835; border-radius: 4px;")
+        # 单行浅灰元数据面包屑 (彻底废除红绿方块，画布神圣，界面隐形)
+        sep_lbl = QLabel("•")
+        sep_lbl.setStyleSheet("color: #52525b; font-size: 10px; padding: 0 4px;")
+        self.toolbar.addWidget(sep_lbl)
+
+        self.badge_all = QLabel("全部 0 张")
+        self.badge_all.setStyleSheet("color: #71717a; font-size: 11px; background: transparent; border: none; padding: 0 2px;")
         self.toolbar.addWidget(self.badge_all)
 
-        self.badge_selected = QLabel("★ 精选: 0")
-        self.badge_selected.setStyleSheet("color: #34d399; font-weight: bold; font-size: 11px; padding: 2px 10px; margin-left: 6px; background-color: #0f231b; border: 1px solid #059669; border-radius: 4px;")
+        sep_lbl2 = QLabel("•")
+        sep_lbl2.setStyleSheet("color: #3f3f46; font-size: 10px; padding: 0 4px;")
+        self.toolbar.addWidget(sep_lbl2)
+
+        self.badge_selected = QLabel("精选 0 张")
+        self.badge_selected.setStyleSheet("color: #a1a1aa; font-size: 11px; font-weight: 500; background: transparent; border: none; padding: 0 2px;")
         self.toolbar.addWidget(self.badge_selected)
 
-        self.badge_vetoed = QLabel("❌ 淘汰: 0")
-        self.badge_vetoed.setStyleSheet("color: #fda4af; font-size: 11px; padding: 2px 10px; margin-left: 6px; background-color: #221417; border: 1px solid #9f1239; border-radius: 4px;")
+        sep_lbl3 = QLabel("•")
+        sep_lbl3.setStyleSheet("color: #3f3f46; font-size: 10px; padding: 0 4px;")
+        self.toolbar.addWidget(sep_lbl3)
+
+        self.badge_vetoed = QLabel("淘汰 0 张")
+        self.badge_vetoed.setStyleSheet("color: #71717a; font-size: 11px; background: transparent; border: none; padding: 0 2px;")
         self.toolbar.addWidget(self.badge_vetoed)
 
         # 右侧操作区
@@ -275,74 +289,117 @@ class MainWindow(QMainWindow):
         spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self.toolbar.addWidget(spacer)
 
-        self.btn_pref = QPushButton("⚙ 审美偏好")
-        self.btn_pref.setStyleSheet("padding: 4px 10px; font-size: 12px;")
-        self.btn_pref.clicked.connect(self._on_open_preferences)
-        self.toolbar.addWidget(self.btn_pref)
-
         self.btn_undo = QPushButton("↩ 撤回")
         self.btn_undo.setEnabled(False)
-        self.btn_undo.setStyleSheet("padding: 4px 10px; font-size: 12px;")
+        self.btn_undo.setStyleSheet("""
+            QPushButton {
+                background-color: #1a1a1f;
+                color: #a1a1aa;
+                border: 1px solid #28282e;
+                border-radius: 3px;
+                padding: 4px 10px;
+                font-size: 11px;
+            }
+            QPushButton:hover {
+                background-color: #24242c;
+                color: #ffffff;
+            }
+        """)
         self.btn_undo.clicked.connect(self._on_undo)
         self.toolbar.addWidget(self.btn_undo)
 
-        self.btn_dispatch = QPushButton("🚀 一键分流到 _精选")
+        self.btn_dispatch = QPushButton("导出精选")
         self.btn_dispatch.setEnabled(False)
         self.btn_dispatch.setStyleSheet("""
             QPushButton {
-                background-color: #059669;
-                border: 1px solid #10b981;
-                border-radius: 6px;
+                background-color: #24272f;
+                border: 1px solid #3b82f6;
+                border-radius: 3px;
                 color: #ffffff;
-                font-weight: bold;
-                padding: 6px 18px;
-                font-size: 13px;
-                margin-left: 8px;
+                font-weight: 600;
+                padding: 5px 16px;
+                font-size: 12px;
+                margin-left: 6px;
             }
             QPushButton:hover {
-                background-color: #10b981;
-                border-color: #34d399;
+                background-color: #2d323c;
+                border-color: #60a5fa;
             }
             QPushButton:disabled {
-                background-color: #1a2722;
-                border-color: #17382c;
-                color: #4d7a68;
+                background-color: #16181e;
+                border-color: #232730;
+                color: #52525b;
             }
         """)
         self.btn_dispatch.clicked.connect(self._on_dispatch)
         self.toolbar.addWidget(self.btn_dispatch)
 
+        # 审美偏好静默小图标 (26x26px 置于顶栏最右侧边缘，不抢视线)
+        self.btn_pref = QPushButton("⚙")
+        self.btn_pref.setFixedSize(26, 26)
+        self.btn_pref.setToolTip("审美偏好权重设置")
+        self.btn_pref.setStyleSheet("""
+            QPushButton {
+                background-color: #1a1a1f;
+                color: #71717a;
+                border: 1px solid #28282e;
+                border-radius: 3px;
+                font-size: 13px;
+                padding: 0px;
+                margin-left: 6px;
+            }
+            QPushButton:hover {
+                background-color: #24242c;
+                color: #e4e4e7;
+                border-color: #3f3f46;
+            }
+        """)
+        self.btn_pref.clicked.connect(self._on_open_preferences)
+        self.toolbar.addWidget(self.btn_pref)
+
     def _init_workstation(self):
         """专业核审三区工作台"""
         self.workstation = QSplitter(Qt.Horizontal)
 
-        # 左侧导航栏 (260px)
+        # 左侧导航栏 (250px 纯中性黑灰目录树)
         sidebar = QWidget()
         sidebar_layout = QVBoxLayout(sidebar)
-        sidebar_layout.setContentsMargins(10, 10, 10, 10)
-        sidebar_layout.setSpacing(10)
+        sidebar_layout.setContentsMargins(8, 8, 8, 8)
+        sidebar_layout.setSpacing(6)
 
         # 1. 视图范围 (全部 / 精选 / 淘汰)
-        filter_header = QLabel("视图范围 (VIEW SCOPE)")
-        filter_header.setStyleSheet("color: #64748b; font-size: 11px; font-weight: bold; letter-spacing: 0.5px;")
+        filter_header = QLabel("视图  VIEWS")
+        filter_header.setStyleSheet("color: #71717a; font-size: 10px; font-weight: 600; letter-spacing: 1px; padding-left: 2px;")
         sidebar_layout.addWidget(filter_header)
 
         self.scenario_filter = ScenarioFilterWidget()
         self.scenario_filter.filter_changed.connect(self._on_filter_changed)
         sidebar_layout.addWidget(self.scenario_filter)
 
-        # 2. 连拍动作聚合度策略 (下放左侧栏，控制流与下方列表闭环)
-        cluster_header = QLabel("连拍聚合策略 (BURST TOLERANCE)")
-        cluster_header.setStyleSheet("color: #64748b; font-size: 11px; font-weight: bold; letter-spacing: 0.5px; margin-top: 6px;")
+        # 细微分割线
+        sep1 = QFrame()
+        sep1.setFrameShape(QFrame.HLine)
+        sep1.setStyleSheet("background-color: #1e1e22; max-height: 1px; border: none; margin: 4px 0;")
+        sidebar_layout.addWidget(sep1)
+
+        # 2. 连拍动作聚合度策略 (单色极简分段控制器)
+        cluster_header = QLabel("聚合策略  GROUPING")
+        cluster_header.setStyleSheet("color: #71717a; font-size: 10px; font-weight: 600; letter-spacing: 1px; padding-left: 2px;")
         sidebar_layout.addWidget(cluster_header)
 
         self.cluster_switcher = ClusterToleranceWidget(default_mode="standard", parent=self)
         self.cluster_switcher.tolerance_changed.connect(self._on_cluster_mode_changed)
         sidebar_layout.addWidget(self.cluster_switcher)
 
-        # 3. 连拍动作组列表
-        group_header = QLabel("连拍动作组 (BURSTS)")
-        group_header.setStyleSheet("color: #64748b; font-size: 11px; font-weight: bold; letter-spacing: 0.5px; margin-top: 6px;")
+        # 细微分割线
+        sep2 = QFrame()
+        sep2.setFrameShape(QFrame.HLine)
+        sep2.setStyleSheet("background-color: #1e1e22; max-height: 1px; border: none; margin: 4px 0;")
+        sidebar_layout.addWidget(sep2)
+
+        # 3. 连拍动作组列表 (目录树结构化排版)
+        group_header = QLabel("连拍分组  BURSTS")
+        group_header.setStyleSheet("color: #71717a; font-size: 10px; font-weight: 600; letter-spacing: 1px; padding-left: 2px;")
         sidebar_layout.addWidget(group_header)
 
         self.group_list = QListWidget()
@@ -356,7 +413,7 @@ class MainWindow(QMainWindow):
         self.comp_view.item_selection_toggled.connect(self._on_item_toggle_requested)
         self.workstation.addWidget(self.comp_view)
 
-        self.workstation.setSizes([260, 1180])
+        self.workstation.setSizes([250, 1190])
 
     def _init_statusbar(self):
         """极简底部状态与快捷键提示栏"""
@@ -541,11 +598,11 @@ class MainWindow(QMainWindow):
         self.lbl_status.setText(f"处理失败: {err_msg}")
 
     def _refresh_group_list(self):
-        """刷新侧边栏连拍组列表项"""
+        """刷新侧边栏连拍组列表项 (三列工整间距对齐)"""
         self.group_list.clear()
         for idx, g in enumerate(self.groups, start=1):
             sel_cnt = len(g.selected_items)
-            item_text = f"连拍组 {idx:02d} ({g.count}张)  ★ {sel_cnt}"
+            item_text = f"连拍组 {idx:02d}    {g.count}张    ★ {sel_cnt}"
             lw_item = QListWidgetItem(item_text)
             self.group_list.addItem(lw_item)
 
