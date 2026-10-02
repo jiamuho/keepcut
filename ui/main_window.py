@@ -422,8 +422,8 @@ class MainWindow(QMainWindow):
         sidebar_layout.setContentsMargins(8, 8, 8, 8)
         sidebar_layout.setSpacing(6)
 
-        # 0. 相册目录 CATALOG (商业级设计：常驻指示当前所在目录并提供一键更换)
-        catalog_header = QLabel("相册目录  CATALOG")
+        # 0. 相册目录 (商业级设计：常驻指示当前所在目录并提供一键更换)
+        catalog_header = QLabel("相册目录")
         catalog_header.setStyleSheet("color: #71717a; font-size: 10px; font-weight: 600; letter-spacing: 1px; padding-left: 2px;")
         sidebar_layout.addWidget(catalog_header)
 
@@ -475,7 +475,7 @@ class MainWindow(QMainWindow):
         sidebar_layout.addWidget(sep0)
 
         # 1. 视图范围 (全部 / 精选 / 淘汰)
-        filter_header = QLabel("视图  VIEWS")
+        filter_header = QLabel("照片视图")
         filter_header.setStyleSheet("color: #71717a; font-size: 10px; font-weight: 600; letter-spacing: 1px; padding-left: 2px;")
         sidebar_layout.addWidget(filter_header)
 
@@ -490,7 +490,7 @@ class MainWindow(QMainWindow):
         sidebar_layout.addWidget(sep1)
 
         # 2. 连拍动作聚合度策略 (单色极简分段控制器)
-        cluster_header = QLabel("聚合策略  GROUPING")
+        cluster_header = QLabel("连拍聚合")
         cluster_header.setStyleSheet("color: #71717a; font-size: 10px; font-weight: 600; letter-spacing: 1px; padding-left: 2px;")
         sidebar_layout.addWidget(cluster_header)
 
@@ -505,7 +505,7 @@ class MainWindow(QMainWindow):
         sidebar_layout.addWidget(sep2)
 
         # 3. 连拍动作组列表 (目录树结构化排版)
-        group_header = QLabel("连拍分组  BURSTS")
+        group_header = QLabel("连拍分组")
         group_header.setStyleSheet("color: #71717a; font-size: 10px; font-weight: 600; letter-spacing: 1px; padding-left: 2px;")
         sidebar_layout.addWidget(group_header)
 

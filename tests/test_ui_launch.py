@@ -907,6 +907,75 @@ def test_clean_startup_without_console_window():
     assert "from main import main" in pyw_content
 
 
+def test_sidebar_pure_chinese_and_photo_card_score_badge_and_hundred_scale_hud(qapp, tmp_path):
+    """测试左侧菜单栏纯中文标题、卡片顶部大字号总分徽章及中段四大维度 100 分制规范"""
+    from PIL import Image
+    import numpy as np
+    from PySide6.QtWidgets import QLabel, QWidget
+
+    # 1. 验证左侧栏所有标题纯中文且无英文副标
+    window = MainWindow()
+    sidebar_labels = [lbl.text() for lbl in window.workstation.findChildren(QLabel)]
+    assert "相册目录" in sidebar_labels
+    assert "照片视图" in sidebar_labels
+    assert "连拍聚合" in sidebar_labels
+    assert "连拍分组" in sidebar_labels
+    for text in sidebar_labels:
+        assert "CATALOG" not in text
+        assert "VIEWS" not in text
+        assert "GROUPING" not in text
+        assert "BURSTS" not in text
+
+    # 2. 验证卡片顶部栏 30px 高度与右上角大字号总分徽章
+    p = tmp_path / "TEST_SCORE.jpg"
+    Image.fromarray(np.zeros((100, 100, 3), dtype=np.uint8)).save(p)
+    it = ImageItem(stem="TEST_SCORE", jpg_path=p)
+    face = FaceMetric(
+        bbox=[10, 10, 50, 50],
+        sharpness=85.0,
+        eye_openness=0.88,
+        smile_score=0.75,
+        yaw=15.0,
+        pitch=-5.0,
+        roll=0.0
+    )
+    it.faces = [face]
+    it.primary_face = face
+    it.final_score = 92.5
+
+    card = PhotoCardWidget(it, index=1)
+    # 验证顶栏高度为 30px
+    top_bar = card.findChild(QWidget)
+    assert top_bar.height() == 30
+
+    # 验证右上角总分徽章
+    assert hasattr(card, "score_badge")
+    assert "92.5" in card.score_badge.text()
+    assert "分" in card.score_badge.text()
+    assert "★" in card.score_badge.text()  # >= 90 分带星标
+
+    # 验证中段 HUD 四大核心维度全 100 分制 (清晰 · 眼神 · 视角 · 神态)
+    hud_text = card.score_hud.lbl_text.text()
+    assert "清晰" in hud_text
+    assert "眼神" in hud_text
+    assert "视角" in hud_text
+    assert "神态" in hud_text
+    # 验证绝无生硬的度数与令人困惑的姿态
+    assert "°" not in hud_text
+    assert "姿态" not in hud_text
+
+    # 3. 验证淘汰状态下总分徽章显示 0.0 分
+    it.is_vetoed = True
+    it.veto_reason = "闭眼"
+    it.final_score = 0.0
+    card.update_state_view()
+    assert "0.0" in card.score_badge.text()
+    assert "淘汰" in card.score_badge.text()
+
+    window.close()
+
+
+
 
 
 
