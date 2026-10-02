@@ -184,6 +184,8 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
     "pref.email_val": {"zh": "jiamu01@qq.com", "en": "jiamu01@qq.com"},
     "pref.wechat_label": {"zh": "交流微信", "en": "WeChat"},
     "pref.wechat_val": {"zh": "HOYJ0905", "en": "HOYJ0905"},
+    "pref.copy": {"zh": "复制", "en": "Copy"},
+    "pref.copied": {"zh": "已复制!", "en": "Copied!"},
     "pref.btn_save": {"zh": "确定并保存", "en": "Apply & Save"},
     "pref.btn_cancel": {"zh": "取消", "en": "Cancel"},
     "pref.err_no_format": {"zh": "请至少勾选一种导出格式 (JPG 或 RAW)！", "en": "Please select at least one format to export (JPG or RAW)!"},
