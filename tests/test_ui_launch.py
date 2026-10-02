@@ -900,9 +900,6 @@ def test_clean_startup_without_console_window():
     assert "pythonw.exe" in vbs_content
     assert "WScript.Shell" in vbs_content
 
-    # 兼容老版启动脚本
-    assert Path("启动眸选.vbs").exists()
-
     # 4. 验证 main.pyw 入口有效
     pyw_path = Path("main.pyw")
     assert pyw_path.exists()

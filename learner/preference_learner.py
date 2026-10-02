@@ -23,7 +23,7 @@ class UserPreference:
         "aesthetic": 0.10,     # 全局光影构图
     })
     # 硬指标底线 (不可突破的防走偏防线)
-    min_sharpness_threshold: float = 25.0
+    min_sharpness_threshold: float = 15.0
     min_blink_threshold: float = 0.35
     # 单次纠偏学习率 / 阻尼系数 (限制单次调优幅度不超过 2%)
     damping_factor: float = 0.02

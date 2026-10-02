@@ -30,7 +30,7 @@ class FaceAnalyzer:
         model_path: Optional[str | Path] = None,
         score_threshold: float = 0.58,
         nms_threshold: float = 0.3,
-        sharpness_threshold: float = 75.0,
+        sharpness_threshold: float = 40.0,
         blink_threshold: float = 0.35,
     ):
         """
@@ -85,6 +85,16 @@ class FaceAnalyzer:
         else:
             print(f"[FaceAnalyzer] 警告: 未找到模型文件: {self.model_path}")
 
+    @staticmethod
+    def _noise_resilient_laplacian_var(gray: np.ndarray) -> float:
+        """
+        抗噪点拉普拉斯方差：先施加轻量高斯预滤波 (3×3, σ=0.8)
+        压制高 ISO 传感器热噪点的单像素尖刺，再计算真正的光学边缘高频梯度方差。
+        避免噪点密集的脱焦废片因高频噪声虚高而反超合焦纯净照片。
+        """
+        denoised = cv2.GaussianBlur(gray, (3, 3), 0.8)
+        return float(cv2.Laplacian(denoised, cv2.CV_64F).var())
+
     def analyze_image(self, item: ImageItem) -> ImageItem:
         """
         全流程分析单张照片的主体人脸质量与画质，并将结果回填至 item。
@@ -135,9 +145,9 @@ class FaceAnalyzer:
         item.rotation_angle = best_angle
         item.faces = faces
 
-        # 始终计算全图全局拉普拉斯清晰度并挂载至 item
+        # 始终计算全图全局拉普拉斯清晰度并挂载至 item (抗噪点预滤波)
         gray = cv2.cvtColor(small_img, cv2.COLOR_BGR2GRAY)
-        global_sharpness = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+        global_sharpness = self._noise_resilient_laplacian_var(gray)
         item.global_sharpness = global_sharpness
 
         # 过滤远景背景路人/微小背景噪点 (如远景虚化人流，高分辨率下相对高或面积极小)
@@ -370,7 +380,7 @@ class FaceAnalyzer:
             crop = orig_img[max(0, y1):min(h, y2), max(0, x1):min(w, x2)]
             if crop.size > 0:
                 gray_crop = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
-                face.sharpness = float(cv2.Laplacian(gray_crop, cv2.CV_64F).var())
+                face.sharpness = self._noise_resilient_laplacian_var(gray_crop)
             else:
                 face.sharpness = 0.0
             face.is_defocused = face.sharpness < (self.sharpness_threshold * 0.5)
@@ -505,8 +515,8 @@ class FaceAnalyzer:
         if ph < 6 or pw < 6:
             return 0.0, 0.5
 
-        # 1. 锐度：眼部拉普拉斯方差
-        sharpness = float(cv2.Laplacian(gray_patch, cv2.CV_64F).var())
+        # 1. 锐度：眼部拉普拉斯方差 (抗噪点预滤波)
+        sharpness = self._noise_resilient_laplacian_var(gray_patch)
 
         # 2. 巩膜-虹膜-巩膜 (Sclera-Iris-Sclera) 凹陷对比度 (白-黑-白特征)
         # 睁开的人眼，水平中心切片必定呈现两端为较亮的巩膜眼白、中间为较暗的虹膜
