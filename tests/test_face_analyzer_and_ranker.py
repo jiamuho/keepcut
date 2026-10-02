@@ -425,5 +425,38 @@ def test_atmosphere_and_back_view_scoring():
     assert item_scene.final_score >= 70.0
 
 
+def test_unilateral_shadow_sclera_evaluation():
+    """测试正脸自然单侧光影与鼻梁阴影保护：单侧有高亮巩膜时不误判闭眼"""
+    analyzer = FaceAnalyzer()
+    img = np.zeros((40, 40, 3), dtype=np.uint8)
+    img[:, :15] = 160    # 亮侧眼白 (差值 130)
+    img[:, 15:25] = 30   # 瞳孔
+    img[:, 25:] = 34     # 鼻梁阴影侧 (差值仅 4)
+
+    _, open_frontal = analyzer._eval_single_eye(
+        img, np.array([20, 20]), interocular=50.0, max_w=40, max_h=40, is_profile=False
+    )
+    # 单侧强巩膜眼白，开合度不应被强行置零
+    assert open_frontal >= 0.35
 
 
+def test_dynamic_keep_back_view_duplicate_suppression():
+    """测试动态模式下相同构图背影照片去重：绝不打包保留多张重复无表情差异的背影"""
+    ranker = PhotoRanker(dynamic_margin_ratio=0.05)
+    
+    item1 = ImageItem(stem="BACK_A", jpg_path=Path("BACK_A.JPG"))
+    item1.is_back_view = True
+    item1.dhash = "0x1234567812345678"
+    item1.primary_face = FaceMetric(sharpness=180.0, is_back_view=True, lighting_score=80.0)
+
+    item2 = ImageItem(stem="BACK_B", jpg_path=Path("BACK_B.JPG"))
+    item2.is_back_view = True
+    item2.dhash = "0x1234567812345679"  # 仅差 1 bit，构图完全重合
+    item2.primary_face = FaceMetric(sharpness=178.0, is_back_view=True, lighting_score=80.0)
+
+    group = BurstGroup(group_id="G_BACK", items=[item1, item2])
+    ranker.rank_group(group, keep_count=1, dynamic_keep=True)
+
+    # 即使分差极小，由于同构图背影无表情差异，仅保留第一名
+    assert item1.is_selected is True
+    assert item2.is_selected is False

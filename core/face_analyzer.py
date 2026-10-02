@@ -135,10 +135,21 @@ class FaceAnalyzer:
         item.rotation_angle = best_angle
         item.faces = faces
 
-        if not faces:
-            # 单人写真未检测到人脸时，做全局锐度托底
-            gray = cv2.cvtColor(small_img, cv2.COLOR_BGR2GRAY)
-            global_sharpness = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+        # 始终计算全图全局拉普拉斯清晰度并挂载至 item
+        gray = cv2.cvtColor(small_img, cv2.COLOR_BGR2GRAY)
+        global_sharpness = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+        item.global_sharpness = global_sharpness
+
+        # 过滤远景背景路人/微小背景噪点 (如远景虚化人流，高分辨率下相对高或面积极小)
+        def _is_distant_bystander(f: FaceMetric) -> bool:
+            bw = f.bbox[2] - f.bbox[0]
+            bh = f.bbox[3] - f.bbox[1]
+            return (bh / max(h, w) < 0.020) or ((bw * bh) / (w * h) < 0.0006)
+
+        subject_faces = [f for f in faces if not _is_distant_bystander(f)]
+
+        if not subject_faces:
+            # 单人写真未检出前景主体正脸时 (如模特走道远景背影，或仅背景有虚化微小路人)
             if global_sharpness < self.sharpness_threshold * 0.5:
                 item.is_vetoed = True
                 item.veto_reason = "未检测到人脸且全图严重模糊"
@@ -150,8 +161,8 @@ class FaceAnalyzer:
 
         # 2. 选取主体人脸：
         # 过滤极低置信度的噪点 (若存在 >= 0.60 的高置信人脸，丢弃 < 0.50 的疑似伪检出)
-        high_conf_faces = [f for f in faces if f.confidence >= 0.60]
-        valid_faces = high_conf_faces if high_conf_faces else faces
+        high_conf_faces = [f for f in subject_faces if f.confidence >= 0.60]
+        valid_faces = high_conf_faces if high_conf_faces else subject_faces
 
         for f in valid_faces:
             if self._check_is_back_view(img, f):
@@ -363,10 +374,10 @@ class FaceAnalyzer:
         face.smile_score = float(np.clip(raw_smile, 0.0, 1.0))
 
         # 3. 杜氏微笑 (Duchenne Smile) 月牙笑眼保护机制
-        # 摄影审美核心：只有在开怀大笑 (smile_score >= 0.65) 且双眼对称自然微弯时，才激活笑眼保护
+        # 摄影审美核心：在自然展颜欢笑 (smile_score >= 0.35) 且双眼自然微弯时，激活笑眼保护
         # 绝不容许单眼闭合、眼神耷拉或风吹挤眼的表情废片滥用笑眼免死金牌
-        is_genuine_smile = face.smile_score >= 0.65
-        is_symmetric_crescent = (max_open >= 0.22 and min_open >= 0.15 and abs(r_open - l_open) < 0.20)
+        is_genuine_smile = face.smile_score >= 0.35
+        is_symmetric_crescent = (max_open >= 0.18 and min_open >= 0.08 and abs(r_open - l_open) < 0.30)
 
         if is_genuine_smile and is_symmetric_crescent:
             face.is_smiling_eye = True
@@ -461,16 +472,22 @@ class FaceAnalyzer:
             iris_min = float(np.min(col_means[max(0, c_center - delta_x) : min(pw, c_center + delta_x + 1)]))
             left_max = float(np.max(col_means[:max(1, c_center - delta_x)]))
             right_max = float(np.max(col_means[min(pw - 1, c_center + delta_x):]))
+            l_diff = max(0.0, left_max - iris_min)
+            r_diff = max(0.0, right_max - iris_min)
             if is_profile:
                 # 侧脸视角下，内侧巩膜常被鼻梁遮挡，只要外侧呈现高反差眼白即为睁眼
-                sclera_depth = max(left_max - iris_min, right_max - iris_min)
+                sclera_depth = max(l_diff, r_diff)
             else:
-                sclera_depth = min(left_max - iris_min, right_max - iris_min)
+                sclera_depth = min(l_diff, r_diff)
         else:
             sclera_depth = 0.0
+            l_diff, r_diff = 0.0, 0.0
 
         # 巩膜眼白凹陷打分：必须有明确的眼白包围瞳孔 (差值 >= 6.0 才有眼白)
         sclera_score = float(np.clip((sclera_depth - 6.0) / 20.0, 0.0, 1.0))
+        # 针对正脸/半侧脸在自然受光下单侧存在鼻梁/侧光阴影的保护：单侧高反差眼白时给予适度巩膜分，避免误判闭眼
+        if not is_profile and sclera_score < 0.35 and max(l_diff, r_diff) >= 12.0:
+            sclera_score = max(sclera_score, float(np.clip((max(l_diff, r_diff) - 12.0) / 25.0 * 0.30 + 0.35, 0.35, 0.65)))
 
         # 3. 瞳孔/虹膜连通域纵横比 (睁眼接近圆形/椭圆，闭眼为扁平细条)
         t = np.percentile(gray_patch, 25)
@@ -492,10 +509,13 @@ class FaceAnalyzer:
         else:
             aspect_score = float(np.clip((aspect - 0.28) / 0.25, 0.0, 1.0))
 
-        # 4. 巩膜眼白门禁：
-        # 人眼若没有眼白 (sclera_score <= 0.05)，则无论睫毛或阴影形状如何，总开合度强行压制在 0.20 以下
-        if sclera_score <= 0.05:
-            open_metric = float(sclera_score * 0.50 + aspect_score * 0.15)
+        # 4. 巩膜眼白与瞳孔形态加权：
+        # 真实闭眼特征：细长横缝 (width_ratio > 0.70 且 aspect < 0.30)
+        if width_ratio > 0.70 and aspect < 0.30:
+            open_metric = float(aspect_score * 0.30 + sclera_score * 0.20)
+        elif sclera_score <= 0.05 and aspect < 0.30:
+            # 极低巩膜眼白且瞳孔偏扁 (阴影下半闭眼)
+            open_metric = float(sclera_score * 0.50 + aspect_score * 0.25)
         else:
             open_metric = float(sclera_score * 0.60 + aspect_score * 0.40)
 

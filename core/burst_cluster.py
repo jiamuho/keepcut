@@ -31,12 +31,12 @@ CLUSTER_PRESETS: Dict[str, Dict[str, Any]] = {
         "name": "标准平衡 (推荐)",
         "desc": "容忍模特呼吸与短暂停顿，同景别同姿态智能收敛，人像客片日常黄金标准",
         "time_threshold_seconds": 12.0,
-        "max_group_duration_seconds": 45.0,
+        "max_group_duration_seconds": 55.0,
         "dhash_distance_threshold": 22,
         "dhash_anchor_threshold": 26,
         "max_yaw_delta": 45.0,
         "max_pitch_delta": 35.0,
-        "max_scale_ratio": 2.8,
+        "max_scale_ratio": 2.0,
     },
     "aggressive": {
         "name": "深度去重 (激进)",
@@ -86,6 +86,7 @@ class BurstCluster:
         self.max_yaw_delta = max_yaw_delta if max_yaw_delta is not None else preset["max_yaw_delta"]
         self.max_pitch_delta = max_pitch_delta if max_pitch_delta is not None else preset["max_pitch_delta"]
         self.max_scale_ratio = max_scale_ratio if max_scale_ratio is not None else preset["max_scale_ratio"]
+        self._custom_time_threshold = (time_threshold_seconds is not None)
 
     @staticmethod
     def compute_dhash(image_path: str | Path, hash_size: int = 8) -> int:
@@ -289,9 +290,12 @@ class BurstCluster:
                 self._check_pose_yaw_pitch_invariant(anchor_item, curr_item, self.max_yaw_delta * 1.3, self.max_pitch_delta * 1.3, mode=self.mode, dist=dist_anchor)
             )
 
-            # 超高相似度微动作弹性时间奖励 (当构图高度重合，如 dist_prev <= 4，微幅放宽时间)
+            # 超高相似度微动作弹性时间奖励与同场景停顿接续 (Scene Stitching)
             effective_time_threshold = self.time_threshold_seconds
-            if dist_prev <= 4 and pose_ok and scale_ok:
+            if (not self._custom_time_threshold) and self.mode != "conservative" and dist_prev <= 18 and scale_ok and pose_ok:
+                # 同机位同景别模特调整姿态或交流暂停 (45秒以内同景别无缝接续)
+                effective_time_threshold = min(self.max_group_duration_seconds, 45.0)
+            elif dist_prev <= 4 and pose_ok and scale_ok:
                 effective_time_threshold = self.time_threshold_seconds * 1.25
 
             # 综合判定连拍合并：

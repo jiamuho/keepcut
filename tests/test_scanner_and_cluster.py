@@ -265,3 +265,34 @@ def test_passerby_scale_guard_cluster_merge():
     assert groups[0].count == 2
 
 
+def test_scene_continuation_and_scale_transition():
+    """测试构图景别骤变分割与同景别停顿接续 (Scene Stitching)"""
+    base_time = datetime(2026, 10, 1, 16, 24, 30)
+
+    # 1. 远景全身照
+    it_wide = ImageItem(stem="WIDE", jpg_path=Path("WIDE.jpg"))
+    it_wide.exif.capture_time = base_time
+    it_wide.dhash = hex(10)
+    it_wide.primary_face = FaceMetric(bbox=[1000, 1000, 1280, 1370])  # 面积约 103600
+
+    # 2. 4秒后，摄影师突进推进到中近景特写，人脸面积翻倍 (214000)
+    it_close1 = ImageItem(stem="CLOSE_1", jpg_path=Path("CLOSE_1.jpg"))
+    it_close1.exif.capture_time = base_time + timedelta(seconds=4.0)
+    it_close1.dhash = hex(40)  # 构图有变动 (距离 21)
+    it_close1.primary_face = FaceMetric(bbox=[1000, 1000, 1400, 1530])  # 面积约 212000，scale_ratio > 2.0
+
+    # 3. 40秒后，同一机位同一中近景特写连拍接续
+    it_close2 = ImageItem(stem="CLOSE_2", jpg_path=Path("CLOSE_2.jpg"))
+    it_close2.exif.capture_time = base_time + timedelta(seconds=44.0)
+    it_close2.dhash = hex(42)  # 与 CLOSE_1 构图基本一致 (距离 1)
+    it_close2.primary_face = FaceMetric(bbox=[1000, 1000, 1380, 1500])  # 面积相似
+
+    cluster = BurstCluster(mode="standard")
+    groups = cluster.cluster([it_wide, it_close1, it_close2])
+
+    assert len(groups) == 2, "远景全身与中近景特写应分割，特写停顿接续应合并"
+    assert [it.stem for it in groups[0].items] == ["WIDE"]
+    assert [it.stem for it in groups[1].items] == ["CLOSE_1", "CLOSE_2"]
+
+
+

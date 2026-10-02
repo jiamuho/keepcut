@@ -61,6 +61,7 @@ class ImageItem:
     is_back_view: bool = False  # 是否为氛围背影/未检出正脸氛围照
     
     # 全局美学与综合评分
+    global_sharpness: float = 0.0  # 全图拉普拉斯方差清晰度
     aesthetic_score: float = 0.0  # 1.0 ~ 10.0
     is_vetoed: bool = False  # 是否被硬门槛一票否决 (脱焦/闭眼)
     veto_reason: str = ""  # 否决原因 (如: "闭眼", "人脸脱焦")

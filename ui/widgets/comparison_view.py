@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.data_models import ImageItem, BurstGroup
+from core.ranker import PhotoRanker
 from utils.image_io import ImageIO
 
 
@@ -58,7 +59,7 @@ class PhotoCardWidget(QFrame):
 
         # 2. 核心 200% 人脸/眼神/背影焦点对齐区 (Loupe Zoom)
         face_box = QFrame()
-        face_box.setFixedHeight(165)
+        face_box.setFixedHeight(180)
         face_box.setStyleSheet("background-color: #121418; border-radius: 6px; border: 1px solid #232730;")
         face_layout = QVBoxLayout(face_box)
         face_layout.setContentsMargins(4, 4, 4, 4)
@@ -111,8 +112,15 @@ class PhotoCardWidget(QFrame):
         """裁切 200% 眼神特写或氛围背影焦点"""
         face = self.item.primary_face
         if not face:
-            self.face_img_label.setText("未检出主体正脸")
-            self.face_metric_label.setText(f"<font color='#64748b'>总分 {self.item.final_score:.1f}</font>")
+            self.face_img_label.setText("未检出主体正脸" if not self.item.is_back_view else "👤 氛围背影")
+            g_sh = getattr(self.item, "global_sharpness", 75.0)
+            score_col = "#34d399" if self.item.final_score >= 60 else "#f87171"
+            self.face_metric_label.setText(
+                f"<div style='line-height: 135%; text-align: center; font-size: 11px;'>"
+                f"<font color='#38bdf8'>全图锐度 {g_sh:.0f}</font> · <font color='#94a3b8'>美学 {self.item.aesthetic_score:.1f}</font><br/>"
+                f"<font color='{score_col}'><b>综合评分 {self.item.final_score:.1f}</b></font>"
+                f"</div>"
+            )
             return
 
         cached_face = ImageIO.get_face_pixmap(self.item.stem)
@@ -196,26 +204,37 @@ class PhotoCardWidget(QFrame):
                 self.face_img_label.setText("未检出主体正脸" if not is_back else "氛围背影")
 
         is_back = getattr(face, "is_back_view", False) or getattr(self.item, "is_back_view", False)
+        score_col = "#34d399" if self.item.final_score >= 60 else "#f87171"
         if is_back:
             sharp_col = "#34d399" if face.sharpness >= 20 else "#f87171"
+            light_val = getattr(face, "lighting_score", 75.0)
+            aes_val = self.item.aesthetic_score if self.item.aesthetic_score > 0 else 75.0
             self.face_metric_label.setText(
-                f"<font color='#38bdf8'>👤 氛围背影</font> · "
-                f"<font color='{sharp_col}'>发丝锐度 {face.sharpness:.0f}</font> · "
-                f"<font color='#f1f5f9'><b>总分 {self.item.final_score:.1f}</b></font>"
+                f"<div style='line-height: 135%; text-align: center; font-size: 11px;'>"
+                f"<font color='#38bdf8'>👤 氛围背影</font> · <font color='{sharp_col}'>发丝锐度 {face.sharpness:.0f}</font><br/>"
+                f"<font color='#94a3b8'>光影 {light_val:.0f}</font> · <font color='#94a3b8'>美感 {aes_val:.1f}</font> · "
+                f"<font color='{score_col}'><b>总分 {self.item.final_score:.1f}</b></font>"
+                f"</div>"
             )
         else:
             sharp_col = "#34d399" if face.sharpness >= 25 else "#f87171"
             if face.is_smiling_eye:
-                eye_str = "<font color='#34d399'>😊 灵动笑眼</font>"
+                eye_str = "<font color='#34d399'>😊 笑眼</font>"
             elif face.eye_openness >= 0.35:
                 eye_str = f"<font color='#38bdf8'>睁眼 {face.eye_openness * 100:.0f}%</font>"
             else:
                 eye_str = f"<font color='#f87171'>闭眼 {face.eye_openness * 100:.0f}%</font>"
 
+            smile_str = f"<font color='#38bdf8'>表情 {face.smile_score * 100:.0f}%</font>"
+            pose_score = PhotoRanker.compute_portrait_pose_score(face.yaw, face.pitch, face.roll)
+            pose_str = f"<font color='#94a3b8'>姿态 {pose_score:.0f}</font><font color='#64748b'>({face.yaw:+.0f}°)</font>"
+            light_str = f"<font color='#94a3b8'>光影 {getattr(face, 'lighting_score', 75.0):.0f}</font>"
+
             self.face_metric_label.setText(
-                f"<font color='{sharp_col}'>锐度 {face.sharpness:.0f}</font> · "
-                f"{eye_str} · "
-                f"<font color='#f1f5f9'><b>总分 {self.item.final_score:.1f}</b></font>"
+                f"<div style='line-height: 135%; text-align: center; font-size: 11px;'>"
+                f"<font color='{sharp_col}'>锐度 {face.sharpness:.0f}</font> · {eye_str} · {smile_str}<br/>"
+                f"{pose_str} · {light_str} · <font color='{score_col}'><b>总分 {self.item.final_score:.1f}</b></font>"
+                f"</div>"
             )
 
     def _load_full_image(self):

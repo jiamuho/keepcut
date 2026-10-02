@@ -108,8 +108,21 @@ class PhotoRanker:
 
         face = item.primary_face
         if face is None:
-            # 优质空镜/无正脸构图大片 (已通过画质质检)
-            item.final_score = round(float(item.aesthetic_score if item.aesthetic_score > 0 else 75.0), 1)
+            # 优质空镜/无正脸背影大片 (已通过画质质检)
+            g_sh = getattr(item, "global_sharpness", 0.0)
+            if g_sh <= 0.0:
+                item.final_score = round(float(item.aesthetic_score if item.aesthetic_score > 0 else 75.0), 1)
+                return item.final_score
+
+            # 使用全图清晰度相对组内锚点打分，彻底打破同组背影/空镜 75.0 平分僵局
+            max_s = max(max_group_sharpness or 120.0, 1.0)
+            eff_s = self._effective_sharpness(g_sh)
+            eff_max = self._effective_sharpness(max_s)
+            rel_sharpness = min(1.0, eff_s / eff_max)
+            sharpness_score = float(100.0 * (rel_sharpness ** 2))
+            aesthetic_val = item.aesthetic_score if item.aesthetic_score > 0 else 75.0
+            total_score = 0.50 * sharpness_score + 0.50 * aesthetic_val
+            item.final_score = round(float(total_score), 1)
             return item.final_score
 
         # 氛围背影/侧背人像评分模式：免除睁眼与表情惩罚，综合评估主体发丝焦点与构图
@@ -176,19 +189,25 @@ class PhotoRanker:
         if not group.items:
             return group
 
-        # 1. 寻找组内未被一票否决的人脸最大清晰度作为组内 100 分基准锚点
+        # 1. 寻找组内未被一票否决的人脸或全图最大清晰度作为组内 100 分基准锚点
         valid_sharpness = [
             it.primary_face.sharpness
             for it in group.items
             if it.primary_face and not it.is_vetoed
         ]
+        if not valid_sharpness:
+            valid_sharpness = [
+                getattr(it, "global_sharpness", 75.0)
+                for it in group.items
+                if not it.is_vetoed
+            ]
         max_sharpness = max(valid_sharpness) if valid_sharpness else 120.0
 
         # 2. 计算所有照片得分 (传入组内相对基准)
         for it in group.items:
             self.evaluate_item_score(it, max_group_sharpness=max_sharpness)
 
-        # 2. 按综合得分从高到低排序
+        # 按综合得分从高到低排序
         sorted_items = sorted(group.items, key=lambda x: x.final_score, reverse=True)
         group.best_item = sorted_items[0]
 
@@ -202,11 +221,35 @@ class PhotoRanker:
 
         if valid_items:
             group.best_item = valid_items[0]
+            selected_count = 0
+            max_keep_cap = target_count + 1 if dynamic_keep else target_count
+
             for idx, it in enumerate(valid_items):
-                if dynamic_keep:
+                if idx == 0:
+                    it.is_selected = True
+                    selected_count += 1
+                elif dynamic_keep:
                     # 动态模式：第 2 名与第 1 名分差在 3% 以内，且在保留数量上限内，一同精选
+                    # 但若属于同构图背影/空镜 (无微表情差异)，绝不额外多选重复照片
                     score_diff_ratio = (group.best_item.final_score - it.final_score) / max(group.best_item.final_score, 1e-4)
-                    it.is_selected = (idx < target_count) or (score_diff_ratio <= self.dynamic_margin_ratio)
+                    is_within_margin = score_diff_ratio <= self.dynamic_margin_ratio
+                    is_under_cap = selected_count < max_keep_cap
+
+                    # 检查是否与第 1 名构图完全重合 (dhash 汉明距离极小且均为背影无表情差异)
+                    is_duplicate_back = False
+                    if (it.is_back_view or (it.primary_face and it.primary_face.is_back_view)) and group.best_item.dhash and it.dhash:
+                        try:
+                            dh1 = int(group.best_item.dhash, 16) if isinstance(group.best_item.dhash, str) else group.best_item.dhash
+                            dh2 = int(it.dhash, 16) if isinstance(it.dhash, str) else it.dhash
+                            h_dist = bin(dh1 ^ dh2).count("1")
+                            if h_dist <= 8:
+                                is_duplicate_back = True
+                        except Exception:
+                            pass
+
+                    it.is_selected = is_under_cap and is_within_margin and not is_duplicate_back
+                    if it.is_selected:
+                        selected_count += 1
                 else:
                     it.is_selected = (idx < target_count)
         else:
