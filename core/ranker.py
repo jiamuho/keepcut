@@ -152,11 +152,20 @@ class PhotoRanker:
         # 2. 睁眼度得分 (支持月牙笑眼审美保护与非线性眼神光感知曲线)
         eye_score = self._compute_eye_openness_score(face.eye_openness, face.is_smiling_eye)
 
-        # 3. 表情与神态分
+        # 3. 表情与神态分 (解耦表情评分：微笑高分 + 沉静自然不惩罚 + 怪表情扣分)
+        naturalness = getattr(face, "expression_naturalness", 0.5)
         if face.is_smiling_eye:
-            smile_score = min(100.0, max(88.0, face.smile_score * 100.0 + 10.0))
+            # 杜氏笑眼：直接给予高分
+            expression_score = min(100.0, max(88.0, face.smile_score * 100.0 + 10.0))
+        elif face.smile_score >= 0.40:
+            # 明确微笑：笑容分主导
+            expression_score = min(100.0, face.smile_score * 100.0 + naturalness * 10.0)
+        elif naturalness >= 0.45:
+            # 沉静自然/冷艳/松弛：给予合理中高基础分，不惩罚
+            expression_score = float(50.0 + naturalness * 35.0)
         else:
-            smile_score = min(100.0, face.smile_score * 100.0)
+            # 怪表情/讲话崩坏：严厉惩罚
+            expression_score = float(max(10.0, naturalness * 80.0))
 
         # 4. 姿态角得分 (黄金视角分析)
         pose_score = self.compute_portrait_pose_score(face.yaw, face.pitch, face.roll)
@@ -164,12 +173,13 @@ class PhotoRanker:
         # 5. 面部光影质感与曝光分 (兼容全局美学分)
         lighting_score = getattr(face, "lighting_score", item.aesthetic_score if item.aesthetic_score > 0 else 75.0)
 
-        # 加权求和
+        # 加权求和 (兼容旧 'smile' 权重键名)
         w = self.weights
+        expression_weight = w.get("expression", w.get("smile", 0.14))
         total_score = (
             w.get("sharpness", 0.32) * sharpness_score +
             w.get("eye_openness", 0.24) * eye_score +
-            w.get("smile", 0.14) * smile_score +
+            expression_weight * expression_score +
             w.get("pose", 0.15) * pose_score +
             w.get("lighting", w.get("aesthetic", 0.15)) * lighting_score
         )

@@ -460,3 +460,70 @@ def test_dynamic_keep_back_view_duplicate_suppression():
     # 即使分差极小，由于同构图背影无表情差异，仅保留第一名
     assert item1.is_selected is True
     assert item2.is_selected is False
+
+
+def test_expression_decoupling_serene_vs_smile_vs_weird():
+    """测试表情解耦：沉静自然不被惩罚，微笑保持优势，怪表情严厉扣分"""
+    ranker = PhotoRanker(default_keep_count=1)
+
+    # 1. 展颜微笑 (smile_score=0.85, naturalness 默认高)
+    item_smile = ImageItem(stem="SMILE", jpg_path=Path("SMILE.JPG"))
+    item_smile.primary_face = FaceMetric(
+        sharpness=100.0, eye_openness=0.90, is_blinking=False,
+        smile_score=0.85, expression_naturalness=0.90,
+        yaw=15.0, pitch=0.0,
+    )
+
+    # 2. 沉静自然 (smile_score=0.05, naturalness=0.65，冷艳/松弛/法式情绪片)
+    item_serene = ImageItem(stem="SERENE", jpg_path=Path("SERENE.JPG"))
+    item_serene.primary_face = FaceMetric(
+        sharpness=100.0, eye_openness=0.90, is_blinking=False,
+        smile_score=0.05, expression_naturalness=0.65,
+        yaw=15.0, pitch=0.0,
+    )
+
+    # 3. 怪表情/讲话中途 (smile_score=0.10, naturalness=0.15)
+    item_weird = ImageItem(stem="WEIRD", jpg_path=Path("WEIRD.JPG"))
+    item_weird.primary_face = FaceMetric(
+        sharpness=100.0, eye_openness=0.90, is_blinking=False,
+        smile_score=0.10, expression_naturalness=0.15,
+        yaw=15.0, pitch=0.0,
+    )
+
+    # 分别评分
+    ranker.evaluate_item_score(item_smile)
+    ranker.evaluate_item_score(item_serene)
+    ranker.evaluate_item_score(item_weird)
+
+    # 微笑 > 沉静 > 怪表情
+    assert item_smile.final_score > item_serene.final_score
+    assert item_serene.final_score > item_weird.final_score
+
+    # 沉静自然不应被严重惩罚：分数应合理 (>65)
+    assert item_serene.final_score >= 65.0
+
+    # 怪表情应被显著扣分
+    assert item_weird.final_score < item_serene.final_score - 5.0
+
+
+def test_noise_resilient_sharpness_static():
+    """测试抗噪点拉普拉斯静态方法：高斯预滤波后方差值应低于原始值"""
+    analyzer = FaceAnalyzer()
+
+    # 生成高频噪点图 (模拟高 ISO 传感器噪声)
+    noisy = np.random.randint(0, 255, (100, 100), dtype=np.uint8)
+    # 生成合焦纯净边缘图 (模拟真实合焦)
+    clean = np.zeros((100, 100), dtype=np.uint8)
+    clean[30:70, 30:70] = 200
+
+    noise_var = analyzer._noise_resilient_laplacian_var(noisy)
+    clean_var = analyzer._noise_resilient_laplacian_var(clean)
+
+    # 预滤波应有效输出正数
+    assert noise_var > 0.0
+    assert clean_var > 0.0
+
+    # 纯噪点的方差不应离谱地高于带真实边缘的清晰图
+    # (原始 Laplacian 下噪点方差会虚高数倍，预滤波后差距被压缩)
+    raw_noisy = float(cv2.Laplacian(noisy, cv2.CV_64F).var())
+    assert noise_var < raw_noisy  # 预滤波确实压制了噪点

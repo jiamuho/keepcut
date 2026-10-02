@@ -429,6 +429,24 @@ class FaceAnalyzer:
         raw_smile = (mouth_ratio - 0.82) * 3.0 + (mouth_lift + 0.52) * 2.0
         face.smile_score = float(np.clip(raw_smile, 0.0, 1.0))
 
+        # 2b. 神态自然度评估 (Expression Naturalness)
+        # 区分"沉静自然"（高级冷艳/松弛/法式情绪片）与"怪表情崩坏"（讲话中途/不对称张嘴）
+        # 嘴角左右高度差 → 不对称惩罚（歪嘴、单侧嘟嘴、讲话中途单侧开合）
+        mouth_asym = abs(float(r_mouth[1] - l_mouth[1])) / max(interocular, 1e-4)
+        # 嘴巴张开程度：鼻尖与嘴中心的纵向距离异常大意味着大张嘴（尖叫/哈欠/讲话）
+        mouth_open_ratio = max(0.0, (mouth_center_y - nose[1]) / max(interocular, 1e-4) - 0.30)
+
+        if face.smile_score >= 0.40:
+            # 明确笑容时，自然度高
+            face.expression_naturalness = float(np.clip(0.80 + face.smile_score * 0.20, 0.80, 1.0))
+        elif mouth_asym > 0.12 or mouth_open_ratio > 0.15:
+            # 嘴型不对称或异常张嘴 → 讲话/怪表情惩罚
+            penalty = min(0.40, mouth_asym * 2.0 + mouth_open_ratio * 1.5)
+            face.expression_naturalness = float(np.clip(0.50 - penalty, 0.05, 0.45))
+        else:
+            # 沉静闭嘴、面部对称 → 自然中性神态，给予合理基础分
+            face.expression_naturalness = float(np.clip(0.55 + (1.0 - mouth_asym * 5.0) * 0.15, 0.45, 0.70))
+
         # 3. 杜氏微笑 (Duchenne Smile) 月牙笑眼保护机制
         # 摄影审美核心：在自然展颜欢笑 (smile_score >= 0.35) 且双眼自然微弯时，激活笑眼保护
         # 绝不容许单眼闭合、眼神耷拉或风吹挤眼的表情废片滥用笑眼免死金牌
