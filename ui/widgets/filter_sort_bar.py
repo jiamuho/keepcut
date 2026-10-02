@@ -80,25 +80,38 @@ class FilterSortHeaderBar(QFrame):
                 border-color: #1a1a1e;
                 color: #52525b;
             }
+            QPushButton#btn_view_adaptive, QPushButton#btn_view_ab {
+                background-color: #1a1a1f;
+                border: 1px solid #28282e;
+                border-radius: 3px;
+                padding: 2px 10px;
+                color: #a1a1aa;
+                font-size: 11px;
+                font-weight: 500;
+            }
+            QPushButton#btn_view_adaptive:hover, QPushButton#btn_view_ab:hover {
+                background-color: #24242c;
+                color: #ffffff;
+            }
+            QPushButton#btn_view_adaptive:checked, QPushButton#btn_view_ab:checked {
+                background-color: #27272a;
+                color: #ffffff;
+                border-color: #52525b;
+                font-weight: 600;
+            }
         """)
         self._sort_ascending = False  # 默认降序 (高分在前 / 最新在前)
         self._init_ui()
 
     def _init_ui(self):
+        from PySide6.QtWidgets import QButtonGroup
         layout = QHBoxLayout(self)
         layout.setContentsMargins(12, 0, 12, 0)
         layout.setSpacing(10)
 
         # -------------------------------------------------------------
-        # 1. 范围筛选与状态过滤 (Scope & Status)
+        # 1. 状态过滤 (Status)
         # -------------------------------------------------------------
-        layout.addWidget(QLabel("范围"))
-        self.cmb_scope = QComboBox()
-        self.cmb_scope.addItem("本组照片", "group")
-        self.cmb_scope.addItem("全部照片", "all")
-        self.cmb_scope.currentIndexChanged.connect(self._on_criteria_updated)
-        layout.addWidget(self.cmb_scope)
-
         layout.addWidget(QLabel("状态"))
         self.cmb_status = QComboBox()
         self.cmb_status.addItem("全部状态", "all")
@@ -141,15 +154,28 @@ class FilterSortHeaderBar(QFrame):
         layout.addWidget(sep2)
 
         # -------------------------------------------------------------
-        # 3. 三大并排对比视图模式 (自适应多图 / A/B二选一 / 人脸特写对齐)
+        # 3. 视图模式切换 (平铺并排 vs A/B 裁决) - 专业分段按钮组
         # -------------------------------------------------------------
         layout.addWidget(QLabel("视图"))
-        self.cmb_view_mode = QComboBox()
-        self.cmb_view_mode.addItem("⊞ 并排对比 (自适应)", "adaptive")
-        self.cmb_view_mode.addItem("⇄ A/B 纠结对比", "ab_compare")
-        self.cmb_view_mode.addItem("☺ 人脸眼部对齐", "face_loupe")
-        self.cmb_view_mode.currentIndexChanged.connect(self._on_criteria_updated)
-        layout.addWidget(self.cmb_view_mode)
+        self.view_btn_group = QButtonGroup(self)
+        self.view_btn_group.setExclusive(True)
+
+        self.btn_view_adaptive = QPushButton("⊞ 并排平铺")
+        self.btn_view_adaptive.setObjectName("btn_view_adaptive")
+        self.btn_view_adaptive.setCheckable(True)
+        self.btn_view_adaptive.setChecked(True)
+        self.btn_view_adaptive.setCursor(Qt.PointingHandCursor)
+        self.view_btn_group.addButton(self.btn_view_adaptive, 0)
+        layout.addWidget(self.btn_view_adaptive)
+
+        self.btn_view_ab = QPushButton("⇄ A/B 裁决")
+        self.btn_view_ab.setObjectName("btn_view_ab")
+        self.btn_view_ab.setCheckable(True)
+        self.btn_view_ab.setCursor(Qt.PointingHandCursor)
+        self.view_btn_group.addButton(self.btn_view_ab, 1)
+        layout.addWidget(self.btn_view_ab)
+
+        self.view_btn_group.idClicked.connect(lambda _: self._on_criteria_updated())
 
     def _on_sort_mode_changed(self):
         """当排序模式改变时，动态控制升降序按钮启用状态"""
@@ -183,15 +209,24 @@ class FilterSortHeaderBar(QFrame):
 
     def get_criteria(self) -> Dict[str, Any]:
         """获取当前生效的筛选与排序标准字典"""
+        view_mode = "ab_compare" if self.btn_view_ab.isChecked() else "adaptive"
         return {
-            "scope": self.cmb_scope.currentData(),
+            "scope": "group",
             "status": self.cmb_status.currentData(),
             "sort_mode": self.cmb_sort.currentData(),
             "ascending": self._sort_ascending if self.cmb_sort.currentData() != "status" else False,
-            "view_mode": self.cmb_view_mode.currentData()
+            "view_mode": view_mode
         }
 
+    def set_view_mode(self, mode: str):
+        """程序化切换视图模式"""
+        if mode == "ab_compare":
+            self.btn_view_ab.setChecked(True)
+        else:
+            self.btn_view_adaptive.setChecked(True)
+        self._on_criteria_updated()
+
     def set_counts(self, group_count: int, total_count: int):
-        """动态更新范围下拉框中的照片计数"""
-        self.cmb_scope.setItemText(0, f"本组照片 ({group_count})")
-        self.cmb_scope.setItemText(1, f"全部照片 ({total_count})")
+        """保持接口兼容，由状态栏统一呈现"""
+        pass
+

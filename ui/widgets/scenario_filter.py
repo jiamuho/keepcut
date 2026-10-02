@@ -121,13 +121,36 @@ class ScenarioFilterWidget(QWidget):
         self.card_vetoed._apply_style(btn_id == 2)
         self.filter_changed.emit(btn_id)
 
-    def set_current_row(self, row: int):
-        btn = self.btn_group.button(row)
-        if btn:
-            btn.setChecked(True)
-            self._on_button_clicked(row)
+    def clear_selection(self):
+        """清除所有宏观分类集的选中状态 (用于与下方连拍组列表互斥)"""
+        self.btn_group.setExclusive(False)
+        self.card_all.setChecked(False)
+        self.card_selected.setChecked(False)
+        self.card_vetoed.setChecked(False)
+        self.card_all._apply_style(False)
+        self.card_selected._apply_style(False)
+        self.card_vetoed._apply_style(False)
+        self.btn_group.setExclusive(True)
+
+    def current_row(self) -> int:
+        """获取当前激活的宏观筛选行索引 (若未选中返回 -1)"""
+        for r, btn in enumerate((self.card_all, self.card_selected, self.card_vetoed)):
+            if btn.isChecked():
+                return r
+        return -1
+
+    def set_current_row(self, row: int, emit_signal: bool = True):
+        self.btn_group.setExclusive(False)
+        for r, btn in enumerate((self.card_all, self.card_selected, self.card_vetoed)):
+            is_active = (r == row)
+            btn.setChecked(is_active)
+            btn._apply_style(is_active)
+        self.btn_group.setExclusive(True)
+        if emit_signal:
+            self.filter_changed.emit(row)
 
     def update_counts(self, groups_count: int, selected_count: int, vetoed_count: int):
         self.card_all.set_badge_text(f"{groups_count} 组")
         self.card_selected.set_badge_text(f"{selected_count} 张")
         self.card_vetoed.set_badge_text(f"{vetoed_count} 张")
+

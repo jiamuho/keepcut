@@ -419,7 +419,13 @@ class GroupComparisonWidget(QWidget):
         }
         self.cards: List[PhotoCardWidget] = []
         self._page_index: int = 0
+        self._cand_index: int = 0
         self._init_ui()
+
+    @property
+    def is_ab_mode(self) -> bool:
+        """是否处于 A/B 裁决对比模式"""
+        return self._criteria.get("view_mode") == "ab_compare"
 
     def _init_ui(self):
         main_layout = QVBoxLayout(self)
@@ -466,6 +472,18 @@ class GroupComparisonWidget(QWidget):
                 color: #3f3f46;
                 border-color: #18181c;
             }
+            QPushButton#btn_promote {
+                background-color: #1e293b;
+                border: 1px solid #38bdf8;
+                border-radius: 3px;
+                color: #e0f2fe;
+                font-weight: 600;
+                padding: 2px 14px;
+            }
+            QPushButton#btn_promote:hover {
+                background-color: #0284c7;
+                color: #ffffff;
+            }
         """)
         dock_layout = QHBoxLayout(self.survey_dock)
         dock_layout.setContentsMargins(14, 0, 14, 0)
@@ -478,6 +496,13 @@ class GroupComparisonWidget(QWidget):
         self.lbl_page_info = QLabel("共 0 张照片")
         self.lbl_page_info.setStyleSheet("color: #71717a; font-size: 11px; font-weight: 400;")
 
+        self.btn_promote = QPushButton("⇄ 设为新标杆 (空格)")
+        self.btn_promote.setObjectName("btn_promote")
+        self.btn_promote.setFixedHeight(22)
+        self.btn_promote.setCursor(Qt.PointingHandCursor)
+        self.btn_promote.clicked.connect(self.promote_candidate)
+        self.btn_promote.hide()
+
         self.btn_next_page = QPushButton("下一页 ▶")
         self.btn_next_page.setFixedHeight(22)
         self.btn_next_page.clicked.connect(self._on_next_page)
@@ -485,6 +510,7 @@ class GroupComparisonWidget(QWidget):
         dock_layout.addWidget(self.btn_prev_page)
         dock_layout.addStretch()
         dock_layout.addWidget(self.lbl_page_info)
+        dock_layout.addWidget(self.btn_promote)
         dock_layout.addStretch()
         dock_layout.addWidget(self.btn_next_page)
 
@@ -498,17 +524,20 @@ class GroupComparisonWidget(QWidget):
         self.all_items = list(items)
         if self._criteria.get("scope") == "all":
             self._page_index = 0
+            self._cand_index = 0
             self._render_current_page()
 
     def apply_criteria(self, criteria: dict):
         """应用顶部工具栏传递的范围、状态、排序与视图配置"""
         self._criteria.update(criteria)
         self._page_index = 0
+        self._cand_index = 0
         self._render_current_page()
 
     def load_group(self, group: Optional[BurstGroup]):
         self.current_group = group
         self._page_index = 0
+        self._cand_index = 0
         self._render_current_page()
 
     def _get_display_items(self) -> List[ImageItem]:
@@ -559,7 +588,7 @@ class GroupComparisonWidget(QWidget):
         return items
 
     def _render_current_page(self):
-        """渲染当前分页卡片，支持自适应多图并排、A/B二选一、人脸特写"""
+        """渲染当前分页卡片，支持自适应多图并排与专业 A/B 裁决模式"""
         self.cards.clear()
 
         while self.h_layout.count():
@@ -574,6 +603,7 @@ class GroupComparisonWidget(QWidget):
         if total_items == 0:
             msg = "当前筛选条件下无照片"
             self.lbl_page_info.setText(msg)
+            self.btn_promote.hide()
             self.btn_prev_page.setEnabled(False)
             self.btn_next_page.setEnabled(False)
             self.btn_prev_page.hide()
@@ -584,17 +614,38 @@ class GroupComparisonWidget(QWidget):
         view_mode = self._criteria.get("view_mode", "adaptive")
 
         if view_mode == "ab_compare":
-            # A/B 纠结二选一对比模式
-            self.btn_prev_page.hide()
-            self.btn_next_page.hide()
+            # A/B 纠结裁决对比模式
+            self.btn_promote.show()
             ref_item = next((it for it in items if it.is_selected), items[0])
             candidates = [it for it in items if it.stem != ref_item.stem]
-            cand_item = candidates[0] if candidates else ref_item
-            items_to_render = [ref_item, cand_item] if cand_item != ref_item else [ref_item]
-            page_text = "A/B 纠结对比  •  左: 基准  右: 候选"
+
+            if not candidates:
+                items_to_render = [ref_item]
+                self.btn_prev_page.hide()
+                self.btn_next_page.hide()
+                self.btn_promote.setEnabled(False)
+                page_text = "A/B 裁决模式  •  本组仅 1 张照片，无需对比"
+            else:
+                self.btn_prev_page.show()
+                self.btn_next_page.show()
+                self.btn_promote.setEnabled(True)
+                self._cand_index = max(0, min(self._cand_index, len(candidates) - 1))
+                cand_item = candidates[self._cand_index]
+                items_to_render = [ref_item, cand_item]
+
+                self.btn_prev_page.setText("◀ 上一候选")
+                self.btn_next_page.setText("下一候选 ▶")
+                self.btn_prev_page.setEnabled(self._cand_index > 0)
+                self.btn_next_page.setEnabled(self._cand_index < len(candidates) - 1)
+                page_text = f"A/B 裁决模式  •  候选 {self._cand_index + 1}/{len(candidates)}  •  [←/→] 切换候选  •  [空格/Enter] 设为标杆"
+
             self.lbl_page_info.setText(page_text)
             self.viewport_info_changed.emit(page_text)
         else:
+            self.btn_promote.hide()
+            self.btn_prev_page.setText("◀ 上一页")
+            self.btn_next_page.setText("下一页 ▶")
+
             page_size = self.PAGE_SIZE
             total_pages = (total_items + page_size - 1) // page_size
             self._page_index = max(0, min(self._page_index, total_pages - 1))
@@ -616,11 +667,14 @@ class GroupComparisonWidget(QWidget):
             self.lbl_page_info.setText(page_text)
             self.viewport_info_changed.emit(page_text)
 
-        # 动态自适应计算卡片宽度：当当前页展示 2~4 张时平分屏幕，大于 4 张时维持标准 380px 卡片
+        # 动态自适应计算卡片宽度
         cnt = len(items_to_render)
         viewport_w = self.scroll.viewport().width()
         adaptive_w = 380
-        if 0 < cnt <= 4 and viewport_w > 400:
+        if view_mode == "ab_compare" and cnt == 2 and viewport_w > 400:
+            avail_w = viewport_w - 24 - 12
+            adaptive_w = max(380, avail_w // 2)
+        elif 0 < cnt <= 4 and viewport_w > 400:
             avail_w = viewport_w - 24 - (cnt - 1) * 12
             ideal_w = avail_w // cnt
             adaptive_w = max(320, min(560, ideal_w))
@@ -631,21 +685,95 @@ class GroupComparisonWidget(QWidget):
             card.setFixedWidth(adaptive_w)
             if view_mode == "ab_compare":
                 if offset == 0:
-                    card.key_label.setText("A 基准")
+                    card.key_label.setText("★ A 标杆")
+                    card.key_label.setStyleSheet("""
+                        color: #fbbf24;
+                        font-size: 11px;
+                        font-weight: 700;
+                        background-color: #272215;
+                        border: 1px solid #78350f;
+                        border-radius: 3px;
+                        padding: 1px 6px;
+                    """)
                 else:
-                    card.key_label.setText("B 候选")
+                    cand_num_str = f"{self._cand_index + 1}/{len(candidates)}" if candidates else "1/1"
+                    card.key_label.setText(f"⇄ B 候选 ({cand_num_str})")
+                    card.key_label.setStyleSheet("""
+                        color: #38bdf8;
+                        font-size: 11px;
+                        font-weight: 700;
+                        background-color: #162432;
+                        border: 1px solid #0369a1;
+                        border-radius: 3px;
+                        padding: 1px 6px;
+                    """)
             card.toggled.connect(self._on_item_toggled)
             self.h_layout.addWidget(card)
             self.cards.append(card)
 
         self.scroll.horizontalScrollBar().setValue(0)
 
+    def next_candidate(self) -> bool:
+        """在 A/B 裁决模式下轮换至下一个挑战者候选"""
+        if not self.is_ab_mode:
+            return False
+        items = self._get_display_items()
+        if not items:
+            return False
+        ref_item = next((it for it in items if it.is_selected), items[0])
+        candidates = [it for it in items if it.stem != ref_item.stem]
+        if self._cand_index < len(candidates) - 1:
+            self._cand_index += 1
+            self._render_current_page()
+            return True
+        return False
+
+    def prev_candidate(self) -> bool:
+        """在 A/B 裁决模式下轮换至上一个挑战者候选"""
+        if not self.is_ab_mode:
+            return False
+        if self._cand_index > 0:
+            self._cand_index -= 1
+            self._render_current_page()
+            return True
+        return False
+
+    def promote_candidate(self):
+        """在 A/B 裁决模式下，将当前右侧挑战者 B 晋级设为精选标杆 A"""
+        if not self.is_ab_mode:
+            return
+        items = self._get_display_items()
+        if not items:
+            return
+        ref_item = next((it for it in items if it.is_selected), items[0])
+        candidates = [it for it in items if it.stem != ref_item.stem]
+        if not candidates:
+            return
+        idx = max(0, min(self._cand_index, len(candidates) - 1))
+        cand_item = candidates[idx]
+
+        cand_item.is_selected = True
+        cand_item.is_vetoed = False
+        cand_item.is_manually_modified = True
+
+        if ref_item.stem != cand_item.stem:
+            ref_item.is_selected = False
+            ref_item.is_manually_modified = True
+
+        self.item_selection_toggled.emit(cand_item.stem)
+        self._render_current_page()
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if self.cards:
             cnt = len(self.cards)
             viewport_w = self.scroll.viewport().width()
-            if cnt > 0 and viewport_w > 400:
+            if self.is_ab_mode and cnt == 2 and viewport_w > 400:
+                avail_w = viewport_w - 24 - 12
+                adaptive_w = max(380, avail_w // 2)
+                for card in self.cards:
+                    card.setFixedWidth(adaptive_w)
+            elif cnt > 0 and viewport_w > 400:
                 avail_w = viewport_w - 24 - (cnt - 1) * 12
                 ideal_w = avail_w // cnt
                 adaptive_w = max(320, min(560, ideal_w))
@@ -653,16 +781,22 @@ class GroupComparisonWidget(QWidget):
                     card.setFixedWidth(adaptive_w)
 
     def _on_prev_page(self):
-        if self._page_index > 0:
-            self._page_index -= 1
-            self._render_current_page()
+        if self.is_ab_mode:
+            self.prev_candidate()
+        else:
+            if self._page_index > 0:
+                self._page_index -= 1
+                self._render_current_page()
 
     def _on_next_page(self):
-        items = self._get_display_items()
-        total_pages = (len(items) + self.PAGE_SIZE - 1) // self.PAGE_SIZE
-        if self._page_index < total_pages - 1:
-            self._page_index += 1
-            self._render_current_page()
+        if self.is_ab_mode:
+            self.next_candidate()
+        else:
+            items = self._get_display_items()
+            total_pages = (len(items) + self.PAGE_SIZE - 1) // self.PAGE_SIZE
+            if self._page_index < total_pages - 1:
+                self._page_index += 1
+                self._render_current_page()
 
     def update_card_state(self, stem: str):
         for card in self.cards:

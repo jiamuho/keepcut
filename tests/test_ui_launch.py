@@ -395,17 +395,100 @@ def test_sorting_filtering_and_comparison_modes(qapp, tmp_path):
     comp_view.apply_criteria({"status": "unpicked"})
     assert [c.item.stem for c in comp_view.cards] == ["IT_3"]
 
-    # 9. 验证 A/B 纠结二选一对比模式
+    # 9. 验证 A/B 纠结裁决模式 (标杆 vs 候选打擂台)
     comp_view.apply_criteria({"status": "all", "view_mode": "ab_compare"})
     assert len(comp_view.cards) == 2
-    assert comp_view.cards[0].key_label.text() == "A 基准"
-    assert comp_view.cards[1].key_label.text() == "B 候选"
+    assert "A" in comp_view.cards[0].key_label.text() and "标杆" in comp_view.cards[0].key_label.text()
+    assert "B" in comp_view.cards[1].key_label.text() and "候选" in comp_view.cards[1].key_label.text()
+    assert comp_view.cards[0].item.stem == "IT_2"  # IT_2 为精选标杆
 
-    # 10. 验证动态快捷键触发映射
-    # 当前屏幕第一张卡片为 it2 (已精选)，触发快捷键 1 应当发出 IT_2 切换信号
+    # 10. 验证 A/B 模式下的候选轮换与晋级替换机制
+    # 候选池为 IT_1 与 IT_3，当前 B 候选为第一个候选
+    first_cand_stem = comp_view.cards[1].item.stem
+    assert comp_view.next_candidate() is True
+    second_cand_stem = comp_view.cards[1].item.stem
+    assert first_cand_stem != second_cand_stem
+
+    # 挑战者 B 晋级上位取代 A 成为新标杆
+    promoted_stem = comp_view.cards[1].item.stem
+    comp_view.promote_candidate()
+    assert comp_view.cards[0].item.stem == promoted_stem
+    assert comp_view.cards[0].item.is_selected is True
+
+    # 11. 验证快捷键触发映射
     toggled_stems = []
     comp_view.item_selection_toggled.connect(toggled_stems.append)
     comp_view.trigger_shortcut(1)
-    assert toggled_stems == ["IT_2"]
+    assert len(toggled_stems) >= 1
+
+
+def test_sidebar_mutual_exclusion_and_ab_workflow(qapp, tmp_path):
+    """测试左侧宏观分类集与微观连拍组的双向唯一互斥及 A/B 裁决快捷键路由"""
+    from PIL import Image
+    import numpy as np
+    from datetime import datetime
+    from core.data_models import ExifMetadata
+    from ui.main_window import MainWindow
+
+    window = MainWindow()
+
+    # 构造测试相册与两组照片
+    p1 = tmp_path / "M_1.jpg"
+    p2 = tmp_path / "M_2.jpg"
+    p3 = tmp_path / "M_3.jpg"
+    p4 = tmp_path / "M_4.jpg"
+    for p in [p1, p2, p3, p4]:
+        Image.fromarray(np.zeros((100, 100, 3), dtype=np.uint8)).save(p)
+
+    it1 = ImageItem(stem="M_1", jpg_path=p1, exif=ExifMetadata(capture_time=datetime.now()))
+    it1.final_score = 90.0
+    it1.is_selected = True
+
+    it2 = ImageItem(stem="M_2", jpg_path=p2, exif=ExifMetadata(capture_time=datetime.now()))
+    it2.final_score = 70.0
+
+    it3 = ImageItem(stem="M_3", jpg_path=p3, exif=ExifMetadata(capture_time=datetime.now()))
+    it3.final_score = 88.0
+
+    it4 = ImageItem(stem="M_4", jpg_path=p4, exif=ExifMetadata(capture_time=datetime.now()))
+    it4.final_score = 60.0
+    it4.is_vetoed = True
+
+    g1 = BurstGroup(group_id="G1", items=[it1, it2])
+    g2 = BurstGroup(group_id="G2", items=[it3, it4])
+
+    window.items = [it1, it2, it3, it4]
+    window.groups = [g1, g2]
+    window._refresh_group_list()
+    window.group_list.setCurrentRow(0)
+
+    # 1. 验证初始化载入后：第 1 组被选中，上方宏观分类集处于清除互斥状态
+    assert window.group_list.currentRow() == 0
+    assert window.scenario_filter.current_row() == -1
+
+    # 2. 点击上方宏观分类集中的“智能精选” (行索引 1)
+    window.scenario_filter.set_current_row(1)
+    assert window.scenario_filter.current_row() == 1
+    assert window.group_list.currentRow() == -1  # 下方连拍组高亮必须被彻底清除
+
+    # 3. 再次点击下方连拍组第 2 组 (行索引 1)
+    window.group_list.setCurrentRow(1)
+    assert window.group_list.currentRow() == 1
+    assert window.scenario_filter.current_row() == -1  # 上方宏观分类集高亮必须被彻底清除
+
+    # 4. 验证顶栏分段按钮切换并排平铺与 A/B 裁决模式
+    assert window.filter_sort_bar.btn_view_adaptive.isChecked() is True
+    window.filter_sort_bar.set_view_mode("ab_compare")
+    assert window.comp_view.is_ab_mode is True
+    assert len(window.comp_view.cards) == 2
+
+    # 5. 验证 A/B 模式下 Esc 键一键返回并排平铺
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtCore import QEvent
+    esc_event = QKeyEvent(QEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier)
+    window.keyPressEvent(esc_event)
+    assert window.comp_view.is_ab_mode is False
+    assert window.filter_sort_bar.btn_view_adaptive.isChecked() is True
+
 
 

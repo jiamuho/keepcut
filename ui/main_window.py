@@ -688,27 +688,39 @@ class MainWindow(QMainWindow):
             self.group_list.setItemWidget(lw_item, row_widget)
 
     def _on_filter_changed(self, row: int):
-        """快速分类筛选"""
-        if row == 0:  # 全部连拍组
+        """快速分类筛选 (与下方连拍组单选完全互斥)"""
+        # 清除下方连拍组的高亮选中状态
+        self.group_list.blockSignals(True)
+        self.group_list.clearSelection()
+        self.group_list.setCurrentRow(-1)
+        self.group_list.blockSignals(False)
+
+        if row == 0:  # 全部连拍组 / 全局相册总览
             self.current_filter_mode = "all"
-            self._refresh_group_list()
-            if self.groups:
-                self.group_list.setCurrentRow(0)
+            self.active_group = BurstGroup(group_id="ALL", items=self.items)
+            self.comp_view.load_group(self.active_group)
+            self.lbl_viewport_info.setText(f"全部相册共 {len(self.items)} 张照片  •  全部已载入视口")
+            self.lbl_status.setText(f"全局相册 ({len(self.items)} 张)")
+            self.filter_sort_bar.set_counts(len(self.items), len(self.items))
         elif row == 1:  # 仅看精选
             self.current_filter_mode = "selected"
             selected_items = [it for it in self.items if it.is_selected]
             self.active_group = BurstGroup(group_id="SELECTED", items=selected_items)
             self.comp_view.load_group(self.active_group)
             self.lbl_viewport_info.setText(f"精选共 {len(selected_items)} 张照片  •  全部已载入视口")
+            self.lbl_status.setText(f"全局精选 ({len(selected_items)} 张)")
+            self.filter_sort_bar.set_counts(len(selected_items), len(self.items))
         elif row == 2:  # 仅看淘汰废片
             self.current_filter_mode = "vetoed"
             vetoed_items = [it for it in self.items if it.is_vetoed]
             self.active_group = BurstGroup(group_id="VETOED", items=vetoed_items)
             self.comp_view.load_group(self.active_group)
             self.lbl_viewport_info.setText(f"淘汰共 {len(vetoed_items)} 张照片  •  全部已载入视口")
+            self.lbl_status.setText(f"全局淘汰 ({len(vetoed_items)} 张)")
+            self.filter_sort_bar.set_counts(len(vetoed_items), len(self.items))
 
     def _on_criteria_changed(self, criteria: dict):
-        """响应顶部筛选排序控制栏的变动 (范围、状态、三大排序、视图模式)"""
+        """响应顶部筛选排序控制栏的变动 (状态、三大排序、视图模式)"""
         self.comp_view.apply_criteria(criteria)
         if criteria.get("scope") == "all":
             self.lbl_status.setText(f"全局相册 ({len(self.items)} 张)")
@@ -722,6 +734,8 @@ class MainWindow(QMainWindow):
 
     def _on_group_selected(self, row: int):
         if 0 <= row < len(self.groups):
+            # 选中具体连拍组，与上方宏观集合互斥：清除宏观集合的所有高亮选中状态
+            self.scenario_filter.clear_selection()
             self.active_group = self.groups[row]
             self.comp_view.load_group(self.active_group)
             self.lbl_status.setText(f"组 {row + 1:02d} / {len(self.groups):02d}")
@@ -835,7 +849,23 @@ class MainWindow(QMainWindow):
         dialog.exec()
 
     def keyPressEvent(self, event):
-        """键盘快捷键支持"""
+        """键盘快捷键支持 (支持并排平铺模式与 A/B 裁决模式无缝分流)"""
+        # A/B 裁决模式优先路由：左右切换候选，空格/回车设为标杆，Esc 退出返回平铺
+        if hasattr(self, 'comp_view') and self.comp_view.is_ab_mode:
+            if event.key() == Qt.Key_Left:
+                self.comp_view.prev_candidate()
+                return
+            elif event.key() == Qt.Key_Right:
+                self.comp_view.next_candidate()
+                return
+            elif event.key() in (Qt.Key_Space, Qt.Key_Return):
+                self.comp_view.promote_candidate()
+                return
+            elif event.key() == Qt.Key_Escape:
+                if hasattr(self, 'filter_sort_bar'):
+                    self.filter_sort_bar.set_view_mode("adaptive")
+                return
+
         if Qt.Key_1 <= event.key() <= Qt.Key_9:
             num = event.key() - Qt.Key_0
             self.comp_view.trigger_shortcut(num)
@@ -852,3 +882,4 @@ class MainWindow(QMainWindow):
                 self._on_undo()
         else:
             super().keyPressEvent(event)
+
