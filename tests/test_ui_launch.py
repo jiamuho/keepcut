@@ -865,6 +865,48 @@ def test_global_keyboard_event_filter_and_space_key_when_widgets_focused(qapp, t
     window.close()
 
 
+def test_clean_startup_without_console_window():
+    """测试无控制台黑框启动保障：_init_windows_runtime、启动脚本与入口规范"""
+    import sys
+    import main
+
+    # 1. 验证 pythonw 无控制台环境下 sys.stdout/stderr 为 None 时的防御性重定向
+    orig_stdout = sys.stdout
+    orig_stderr = sys.stderr
+    try:
+        sys.stdout = None
+        sys.stderr = None
+        main._init_windows_runtime()
+        assert sys.stdout is not None
+        assert sys.stderr is not None
+        # 验证写入不报错
+        sys.stdout.write("test_silent_stdout\n")
+        sys.stderr.write("test_silent_stderr\n")
+    finally:
+        sys.stdout = orig_stdout
+        sys.stderr = orig_stderr
+
+    # 2. 验证 run.bat 优先采用 pythonw 启动且立即退出控制台，避免常驻黑框
+    bat_path = Path("run.bat")
+    assert bat_path.exists()
+    bat_content = bat_path.read_text(encoding="gbk", errors="ignore")
+    assert "pythonw.exe" in bat_content
+    assert "exit /b 0" in bat_content
+
+    # 3. 验证 启动眸选.vbs 纯净启动脚本存在且配置正确
+    vbs_path = Path("启动眸选.vbs")
+    assert vbs_path.exists()
+    vbs_content = vbs_path.read_text(encoding="utf-8", errors="ignore")
+    assert "pythonw.exe" in vbs_content
+    assert "WScript.Shell" in vbs_content
+
+    # 4. 验证 main.pyw 入口有效
+    pyw_path = Path("main.pyw")
+    assert pyw_path.exists()
+    pyw_content = pyw_path.read_text(encoding="utf-8")
+    assert "from main import main" in pyw_content
+
+
 
 
 
