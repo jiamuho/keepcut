@@ -291,15 +291,42 @@ class PhotoCardWidget(QFrame):
                 f"姿态 {pose_score:.0f}({face.yaw:+.0f}°) · 光影 {light_val:.0f} · 总分 {self.item.final_score:.1f}"
             )
 
-            # 四大核心维度统一 100 分制展示 (清晰 · 眼神 · 视角 · 神态)
+            # 四大维度状态语义化呈现：告别冰冷数字，摄影直觉秒懂
+            sh_word = "对焦清晰" if sh_100 >= 75 else "清晰欠佳"
+            if face.is_smiling_eye:
+                eye_word = "灵动眼神"
+            elif eye_100 >= 80:
+                eye_word = "眼神有光"
+            elif eye_100 >= 60:
+                eye_word = "自然眼神"
+            else:
+                eye_word = "眼神微眯"
+
+            abs_yaw = abs(face.yaw)
+            if abs_yaw <= 12:
+                pose_word = "端正视角"
+            elif abs_yaw <= 36:
+                pose_word = "黄金视角"
+            elif abs_yaw <= 50:
+                pose_word = "侧颜视角"
+            else:
+                pose_word = "大侧视角"
+
+            if smile_100 >= 85:
+                smile_word = "神态生动"
+            elif smile_100 >= 65:
+                smile_word = "神态舒展"
+            else:
+                smile_word = "神态沉静"
+
             hud_str = (
-                f"<font color='#71717a'>清晰</font> <font color='#e4e4e7'><b>{sh_100}</b></font>  "
+                f"<font color='#d4d4d8'>{sh_word}</font>  "
                 f"<font color='#3f3f46'>•</font>  "
-                f"<font color='#71717a'>眼神</font> <font color='#e4e4e7'><b>{eye_100}</b></font>  "
+                f"<font color='#d4d4d8'>{eye_word}</font>  "
                 f"<font color='#3f3f46'>•</font>  "
-                f"<font color='#71717a'>视角</font> <font color='#e4e4e7'><b>{pose_100}</b></font>  "
+                f"<font color='#d4d4d8'>{pose_word}</font>  "
                 f"<font color='#3f3f46'>•</font>  "
-                f"<font color='#71717a'>神态</font> <font color='#e4e4e7'><b>{smile_100}</b></font>"
+                f"<font color='#d4d4d8'>{smile_word}</font>"
             )
             self.score_hud.set_score_text(hud_str)
             self.score_hud.bar_sharp.set_data(face.sharpness, f"{face.sharpness:.0f}")

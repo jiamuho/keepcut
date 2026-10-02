@@ -975,9 +975,16 @@ def test_sidebar_pure_chinese_and_photo_card_score_badge_and_hundred_scale_hud(q
     window.close()
 
 
-
-
-
-
-
-
+def test_culling_criteria_dialog(qapp):
+    """测试智能选片准则与质检说明对话框（透明无黑盒漂移）"""
+    from ui.main_window import PreferenceDialog
+    dialog = PreferenceDialog()
+    assert dialog.windowTitle() == "「眸选」 智能选片准则说明"
+    assert dialog.width() == 380
+    assert dialog.height() == 260
+    # 验证含有零黑盒漂移的专业摄影说明
+    labels = dialog.findChildren(QLabel)
+    all_text = " ".join([l.text() for l in labels])
+    assert "行业级人像黄金初选准则" in all_text
+    assert "绝不在后台暗中篡改规则" in all_text
+    dialog.close()

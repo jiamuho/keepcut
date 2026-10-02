@@ -125,55 +125,55 @@ class AnalysisWorker(QThread):
 
 
 class PreferenceDialog(QDialog):
-    """用户偏好设置面板"""
-    def __init__(self, learner: PreferenceLearner, parent=None):
+    """「眸选」智能选片准则与质检说明 (透明、可预测、无黑盒)"""
+    def __init__(self, learner: Optional[PreferenceLearner] = None, parent=None):
         super().__init__(parent)
         self.learner = learner
-        self.setWindowTitle("「眸选」 审美偏好设置")
+        self.setWindowTitle("「眸选」 智能选片准则说明")
         self.setFixedSize(380, 260)
         self._init_ui()
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
-        layout.setSpacing(12)
+        layout.setSpacing(10)
+        layout.setContentsMargins(16, 16, 16, 16)
 
-        desc = QLabel("系统会根据您的纠偏操作自动微调以下权重，您也可以在此手动重置：")
+        title = QLabel("行业级人像黄金初选准则")
+        title.setStyleSheet("color: #f8fafc; font-size: 13px; font-weight: 700;")
+        layout.addWidget(title)
+
+        desc = QLabel(
+            "「眸选」采用出厂固化的专业人像摄影评估模型，严苛保障底线品质，零黑盒漂移：\n\n"
+            "• 严苛硬指标淘汰：优先自动剔除闭眼、半闭眼以及焦点脱焦模糊废片；\n"
+            "• 眼神光与微表情：优先精选杜氏笑眼、眼神光充足且神态舒展生动的瞬间；\n"
+            "• 黄金立体视角：优先推荐 10°~30° 秀出下颌轮廓与侧光质感的微侧人像；\n"
+            "• 稳定与确定性：标准出厂固化，绝不在后台暗中篡改规则，保障选片结果可预测。"
+        )
         desc.setWordWrap(True)
-        desc.setStyleSheet("color: #94a3b8; font-size: 11px;")
+        desc.setStyleSheet("color: #94a3b8; font-size: 11px; line-height: 1.6;")
         layout.addWidget(desc)
 
-        form = QFormLayout()
-        w = self.learner.preference.weights
-        self.lbl_sharp = QLabel(f"{w.get('sharpness', 0.35) * 100:.1f}%")
-        self.lbl_eye = QLabel(f"{w.get('eye_openness', 0.25) * 100:.1f}%")
-        self.lbl_smile = QLabel(f"{w.get('smile', 0.20) * 100:.1f}%")
-        self.lbl_pose = QLabel(f"{w.get('pose', 0.10) * 100:.1f}%")
-
-        form.addRow("眼部焦点清晰度权重:", self.lbl_sharp)
-        form.addRow("眼神开合饱满度权重:", self.lbl_eye)
-        form.addRow("笑容与微表情权重:", self.lbl_smile)
-        form.addRow("立体姿态角度权重:", self.lbl_pose)
-        layout.addLayout(form)
-
-        info = QLabel(f"累计纠偏学习样本: {self.learner.preference.total_corrections} 次")
-        info.setStyleSheet("color: #34d399; font-weight: bold;")
-        layout.addWidget(info)
+        layout.addStretch()
 
         btn_box = QHBoxLayout()
-        reset_btn = QPushButton("恢复出厂默认偏好")
-        reset_btn.clicked.connect(self._on_reset)
-        btn_box.addWidget(reset_btn)
-
-        close_btn = QPushButton("关闭")
+        btn_box.addStretch()
+        close_btn = QPushButton("我知道了")
+        close_btn.setFixedSize(80, 26)
+        close_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #24272f;
+                color: #e4e4e7;
+                border: 1px solid #3b82f6;
+                border-radius: 3px;
+                font-size: 11px;
+            }
+            QPushButton:hover {
+                background-color: #2d323c;
+            }
+        """)
         close_btn.clicked.connect(self.accept)
         btn_box.addWidget(close_btn)
-
         layout.addLayout(btn_box)
-
-    def _on_reset(self):
-        self.learner.reset_to_defaults()
-        QMessageBox.information(self, "提示", "已重置为系统出厂默认审美权重！")
-        self.accept()
 
 
 class MainWindow(QMainWindow):
@@ -388,11 +388,11 @@ class MainWindow(QMainWindow):
         self.btn_dispatch.clicked.connect(self._on_dispatch)
         self.toolbar.addWidget(self.btn_dispatch)
 
-        # 审美偏好静默小图标 (26x26px 置于顶栏最右侧边缘，不抢视线)
+        # 智能选片准则说明小图标 (26x26px 置于顶栏最右侧边缘，不抢视线)
         self.btn_pref = QPushButton("⚙")
         self.btn_pref.setFixedSize(26, 26)
         self.btn_pref.setFocusPolicy(Qt.NoFocus)
-        self.btn_pref.setToolTip("审美偏好权重设置")
+        self.btn_pref.setToolTip("智能选片准则说明")
         self.btn_pref.setStyleSheet("""
             QPushButton {
                 background-color: #1a1a1f;
@@ -963,9 +963,10 @@ class MainWindow(QMainWindow):
             # 人工选定精选时解除淘汰标记
             target_item.is_vetoed = False
 
-        if target_item.is_selected and original_ai_pick and (target_item.stem != original_ai_pick.stem):
-            ok, explanation = self.learner.learn_from_correction(original_ai_pick, target_item)
-            self.lbl_status.setText(f"💡 {explanation}")
+        if target_item.is_selected:
+            self.lbl_status.setText(f"★ 已精选: {target_item.stem}")
+        else:
+            self.lbl_status.setText(f"已取消精选: {target_item.stem}")
 
         # 原地刷新当前卡片，绝不全量重建 load_group，实现 0ms 极速响应！
         self.comp_view.update_card_state(stem)
@@ -1007,11 +1008,7 @@ class MainWindow(QMainWindow):
             demoted_item.is_selected = False
             demoted_item.is_manually_modified = True
 
-        # AI 偏好纠偏学习
-        original_ai_pick = self.active_group.best_item
-        if promoted_item and original_ai_pick and (promoted_item.stem != original_ai_pick.stem):
-            ok, explanation = self.learner.learn_from_correction(original_ai_pick, promoted_item)
-            self.lbl_status.setText(f"💡 {explanation}")
+        self.lbl_status.setText(f"★ 标杆晋级: {promoted_cand_stem}")
 
         # 刷新侧边栏组状态
         curr_row = self.group_list.currentRow()
