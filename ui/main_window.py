@@ -598,11 +598,12 @@ class MainWindow(QMainWindow):
         self.lbl_status.setText(f"处理失败: {err_msg}")
 
     def _refresh_group_list(self):
-        """刷新侧边栏连拍组列表项 (三列工整间距对齐)"""
+        """刷新侧边栏连拍组列表项 (三列工整对齐，明确区分照片总数与精选进度)"""
         self.group_list.clear()
         for idx, g in enumerate(self.groups, start=1):
             sel_cnt = len(g.selected_items)
-            item_text = f"连拍组 {idx:02d}    {g.count}张    ★ {sel_cnt}"
+            pick_tag = f"★ {sel_cnt}" if sel_cnt > 0 else "未精选"
+            item_text = f"连拍组 {idx:02d}      共 {g.count} 张    •    {pick_tag}"
             lw_item = QListWidgetItem(item_text)
             self.group_list.addItem(lw_item)
 
@@ -663,8 +664,9 @@ class MainWindow(QMainWindow):
         curr_row = self.group_list.currentRow()
         if 0 <= curr_row < self.group_list.count():
             sel_cnt = len(self.active_group.selected_items)
+            pick_tag = f"★ {sel_cnt}" if sel_cnt > 0 else "未精选"
             self.group_list.item(curr_row).setText(
-                f"连拍组 {curr_row + 1:02d} ({self.active_group.count}张)  ★ {sel_cnt}"
+                f"连拍组 {curr_row + 1:02d}      共 {self.active_group.count} 张    •    {pick_tag}"
             )
 
         total_selected = sum(1 for it in self.items if it.is_selected)

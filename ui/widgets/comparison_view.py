@@ -95,20 +95,30 @@ class PhotoCardWidget(QFrame):
         layout.setContentsMargins(6, 6, 6, 6)
         layout.setSpacing(4)
 
-        # 1. 顶部操作栏: 固定高度 24px (极简紧凑)
+        # 1. 顶部操作栏: 固定高度 24px (序列号优先 + 纯净文件名 + 状态角标)
         top_bar_widget = QWidget()
         top_bar_widget.setFixedHeight(24)
         top_bar = QHBoxLayout(top_bar_widget)
         top_bar.setContentsMargins(2, 0, 2, 0)
         top_bar.setSpacing(6)
 
-        key_label = QLabel(f"<b>[{self.index:02d}]</b>")
-        key_label.setStyleSheet("color: #a1a1aa; font-size: 12px; font-weight: bold; border: none;")
+        # 序列号 (核心主导认知锚点：微键帽高明度纯白，明确对应键盘数字快捷键)
+        key_label = QLabel(f"{self.index:02d}")
+        key_label.setStyleSheet("""
+            color: #ffffff;
+            font-size: 11px;
+            font-weight: 700;
+            background-color: #222530;
+            border: 1px solid #363b48;
+            border-radius: 3px;
+            padding: 1px 5px;
+        """)
         top_bar.addWidget(key_label)
 
-        raw_tag = f" <font color='#71717a'>({self.item.raw_path.suffix.upper()[1:]})</font>" if self.item.raw_path else ""
-        self.name_label = QLabel(f"<b>{self.item.stem}</b>{raw_tag}")
-        self.name_label.setStyleSheet("font-size: 11px; color: #d4d4d8; border: none;")
+        # 纯净文件名 (次级资产信息，沉稳中性灰，杜绝代码下标感)
+        raw_tag = f" <font color='#52525b'>({self.item.raw_path.suffix.upper()[1:]})</font>" if self.item.raw_path else ""
+        self.name_label = QLabel(f"{self.item.stem}{raw_tag}")
+        self.name_label.setStyleSheet("font-size: 11px; color: #8e8e98; font-weight: 400; border: none; background: transparent;")
         top_bar.addWidget(self.name_label)
 
         top_bar.addStretch()
@@ -118,7 +128,7 @@ class PhotoCardWidget(QFrame):
         top_bar.addWidget(self.badge_label)
         layout.addWidget(top_bar_widget)
 
-        # 2. 核心 200% 人脸/头肩特写区 (高度提升至 240px，完整展示发型、额头与下巴)
+        # 2. 核心人脸特写质检区 (专注眼睛、微表情与对焦质检 Loupe，杜绝半身画幅重叠)
         face_box = QFrame()
         face_box.setFixedHeight(240)
         face_box.setStyleSheet("background-color: #0e0e11; border-radius: 3px; border: 1px solid #1e1e24;")
@@ -138,7 +148,7 @@ class PhotoCardWidget(QFrame):
 
         layout.addWidget(face_box)
 
-        # 3. 商业级极简单行数据条 (高度仅 26px，彻底淘汰 4 道彩色粗进度条)
+        # 3. 商业级极简单行数据条 (高明度数值 + 静默标签，清晰层级)
         self.score_hud = StudioScoreWidget(self)
         layout.addWidget(self.score_hud)
 
@@ -149,15 +159,16 @@ class PhotoCardWidget(QFrame):
         self.img_label.setStyleSheet("background-color: #0e0e11; border-radius: 3px; border: 1px solid #1e1e24;")
         layout.addWidget(self.img_label, 1)
 
-        # 5. 底部信息与切换按钮: 固定高度 26px
+        # 5. 底部操作栏: 固定高度 26px (去除冗余综合分，展示纯净底片格式与操作)
         bottom_bar_widget = QWidget()
         bottom_bar_widget.setFixedHeight(26)
         bottom_bar = QHBoxLayout(bottom_bar_widget)
         bottom_bar.setContentsMargins(2, 0, 2, 0)
         bottom_bar.setSpacing(6)
 
-        self.lbl_score_summary = QLabel(f"综合评分 <b>{self.item.final_score:.1f}</b>")
-        self.lbl_score_summary.setStyleSheet("font-size: 11px; color: #71717a; border: none;")
+        raw_info = f"RAW 配对: {self.item.raw_path.suffix.upper()[1:]}" if self.item.raw_path else "JPG 格式"
+        self.lbl_score_summary = QLabel(raw_info)
+        self.lbl_score_summary.setStyleSheet("font-size: 11px; color: #52525b; border: none; background: transparent;")
         bottom_bar.addWidget(self.lbl_score_summary)
 
         bottom_bar.addStretch()
@@ -175,14 +186,14 @@ class PhotoCardWidget(QFrame):
         self.update_state_view()
 
     def _update_metrics_view(self):
-        """解析并装载极简单行评分数据条与兼容标签"""
+        """解析并装载极简单行评分数据条与兼容标签 (标签弱化，数值高亮)"""
         face = self.item.primary_face or (self.item.faces[0] if self.item.faces else None)
         if not face:
             g_sh = getattr(self.item, "global_sharpness", 75.0)
             self.face_metric_label.setText(
                 f"全图锐度 {g_sh:.0f} · 美学 {self.item.aesthetic_score:.1f} · 总分 {self.item.final_score:.1f}"
             )
-            hud_str = f"综合分 <b>{self.item.final_score:.1f}</b>  •  全图锐度 {g_sh:.0f}  •  美学 {self.item.aesthetic_score:.1f}  •  环境构图"
+            hud_str = f"<font color='#71717a'>综合分</font> <font color='#ffffff'><b>{self.item.final_score:.1f}</b></font>  <font color='#3f3f46'>•</font>  <font color='#71717a'>全图锐度</font> <font color='#e4e4e7'><b>{g_sh:.0f}</b></font>  <font color='#3f3f46'>•</font>  <font color='#71717a'>美学</font> <font color='#e4e4e7'>{self.item.aesthetic_score:.1f}</font>"
             self.score_hud.set_score_text(hud_str)
             self.score_hud.bar_sharp.set_data(g_sh, f"{g_sh:.0f}")
             self.score_hud.bar_eye.set_data(0, "无正脸")
@@ -195,7 +206,7 @@ class PhotoCardWidget(QFrame):
             self.face_metric_label.setText(
                 f"氛围背影 · 发丝锐度 {face.sharpness:.0f} · 光影 {light_val:.0f} · 美感 {aes_val:.1f} · 总分 {self.item.final_score:.1f}"
             )
-            hud_str = f"综合分 <b>{self.item.final_score:.1f}</b>  •  👤 氛围背影  •  发丝 {face.sharpness:.0f}  •  光影 {light_val:.0f}  •  意境 {aes_val:.1f}"
+            hud_str = f"<font color='#71717a'>综合分</font> <font color='#ffffff'><b>{self.item.final_score:.1f}</b></font>  <font color='#3f3f46'>•</font>  <font color='#a1a1aa'>背影氛围</font>  <font color='#3f3f46'>•</font>  <font color='#71717a'>发丝</font> <font color='#e4e4e7'><b>{face.sharpness:.0f}</b></font>  <font color='#3f3f46'>•</font>  <font color='#71717a'>光影</font> <font color='#e4e4e7'>{light_val:.0f}</font>"
             self.score_hud.set_score_text(hud_str)
             self.score_hud.bar_sharp.set_data(face.sharpness, f"{face.sharpness:.0f}")
             self.score_hud.bar_eye.set_data(100, "背影构图")
@@ -207,19 +218,19 @@ class PhotoCardWidget(QFrame):
                 f"锐度 {face.sharpness:.0f} · {eye_desc} · 表情 {face.smile_score * 100:.0f}% · "
                 f"姿态 {pose_score:.0f}({face.yaw:+.0f}°) · 光影 {light_val:.0f} · 总分 {self.item.final_score:.1f}"
             )
-            hud_str = f"综合分 <b>{self.item.final_score:.1f}</b>  •  锐度 {face.sharpness:.0f}  •  {eye_desc}  •  姿态 {face.yaw:+.0f}°"
+            hud_str = f"<font color='#71717a'>综合分</font> <font color='#ffffff'><b>{self.item.final_score:.1f}</b></font>  <font color='#3f3f46'>•</font>  <font color='#71717a'>锐度</font> <font color='#e4e4e7'><b>{face.sharpness:.0f}</b></font>  <font color='#3f3f46'>•</font>  <font color='#e4e4e7'>{eye_desc}</font>  <font color='#3f3f46'>•</font>  <font color='#71717a'>姿态</font> <font color='#a1a1aa'>{face.yaw:+.0f}°</font>"
             self.score_hud.set_score_text(hud_str)
             self.score_hud.bar_sharp.set_data(face.sharpness, f"{face.sharpness:.0f}")
             pct = face.eye_openness * 100
             self.score_hud.bar_eye.set_data(pct, f"睁眼 {pct:.0f}%" if face.eye_openness >= 0.35 else f"闭眼 {pct:.0f}%")
 
     def _load_face_crop(self):
-        """裁切 200% 完整头肩人脸特写 (2.0x 质心自适应，完整展示额头、发型、下巴与衣领)"""
+        """裁切专注头部与眼神微表情质检的特写 Loupe (1.35x 紧凑取景，杜绝与半身主图画幅重叠)"""
         self._update_metrics_view()
 
         face = self.item.primary_face or (self.item.faces[0] if self.item.faces else None)
         if not face:
-            self.face_img_label.setText("未检出主体正脸" if not self.item.is_back_view else "👤 氛围背影")
+            self.face_img_label.setText("未检出主体正脸" if not self.item.is_back_view else "氛围背影")
             return
 
         cached_face = ImageIO.get_face_pixmap(self.item.stem)
@@ -247,12 +258,11 @@ class PhotoCardWidget(QFrame):
             x1, y1, x2, y2 = face.bbox
             bw, bh = x2 - x1, y2 - y1
             cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
-            # 升级为 2.0x 头部质心自适应取景：完整展现额头、发型全貌、下巴与肩颈
+            # 采用 1.35x 头部核心取景：专注于眼眶、眼神反光、睫毛合焦与面部表情
             face_size = max(bw, bh)
-            side = int(face_size * 2.0)
-            # 质心稍微向上微偏 (0.15*face_size)，使上方头顶与发型空间极其自然饱满
+            side = int(face_size * 1.35)
             crop_cx = cx
-            crop_cy = int(cy - face_size * 0.15)
+            crop_cy = int(cy - face_size * 0.05)
             crop_x1 = max(0, crop_cx - side // 2)
             crop_y1 = max(0, crop_cy - side // 2)
             crop_x2 = min(w, crop_cx + side // 2)
@@ -308,32 +318,33 @@ class PhotoCardWidget(QFrame):
         self._refresh_scaled_full_image()
 
     def update_state_view(self):
-        """刷新精选边框与按钮文本 (沉稳单色中性微质感，杜绝大红大绿)"""
+        """刷新精选边框与按钮文本 (暗岩蓝 #475569 专业低饱和沉稳色调)"""
         if self.item.is_selected:
-            self.badge_label.setText("<font color='#60a5fa'><b>★ 已精选</b></font>")
+            self.badge_label.setText("<font color='#cbd5e1'><b>★ 已精选</b></font>")
             self.toggle_btn.setText("取消精选")
             self.toggle_btn.setStyleSheet("""
                 QPushButton {
-                    background-color: #1e2430;
-                    color: #93c5fd;
-                    border: 1px solid #3b82f6;
+                    background-color: #202530;
+                    color: #cbd5e1;
+                    border: 1px solid #475569;
                     border-radius: 3px;
                     padding: 2px 8px;
                     font-size: 11px;
                 }
                 QPushButton:hover {
-                    background-color: #263142;
+                    background-color: #2a3242;
+                    border-color: #64748b;
                 }
             """)
             self.setStyleSheet("""
                 #photo_card {
-                    background-color: #161820;
-                    border: 1.5px solid #3b82f6;
+                    background-color: #171922;
+                    border: 1.5px solid #475569;
                     border-radius: 4px;
                 }
             """)
         elif self.item.is_vetoed:
-            self.badge_label.setText(f"<font color='#a1a1aa'>✕ {self.item.veto_reason}</font>")
+            self.badge_label.setText(f"<font color='#f87171'>✕ {self.item.veto_reason}</font>")
             self.toggle_btn.setText("改选保留")
             self.toggle_btn.setStyleSheet("""
                 QPushButton {

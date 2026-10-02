@@ -477,22 +477,31 @@ class ProjectSetupWidget(QWidget):
         prog_layout.setContentsMargins(0, 0, 0, 0)
         prog_layout.setSpacing(4)
 
+        prog_header_row = QHBoxLayout()
+        prog_header_row.setContentsMargins(0, 0, 0, 0)
         self.lbl_progress_step = QLabel("准备开始分析...")
         self.lbl_progress_step.setStyleSheet("color: #a1a1aa; font-size: 11px; font-weight: 400;")
-        prog_layout.addWidget(self.lbl_progress_step)
+        prog_header_row.addWidget(self.lbl_progress_step)
+
+        prog_header_row.addStretch()
+
+        self.lbl_progress_pct = QLabel("0%")
+        self.lbl_progress_pct.setStyleSheet("color: #e4e4e7; font-size: 11px; font-weight: 600;")
+        prog_header_row.addWidget(self.lbl_progress_pct)
+        prog_layout.addLayout(prog_header_row)
 
         self.progress_bar = QProgressBar()
-        self.progress_bar.setFixedHeight(6)
+        self.progress_bar.setFixedHeight(4)
+        self.progress_bar.setTextVisible(False)
         self.progress_bar.setStyleSheet("""
             QProgressBar {
                 background-color: #141417;
                 border: 1px solid #202026;
-                border-radius: 3px;
-                text-align: center;
+                border-radius: 2px;
             }
             QProgressBar::chunk {
-                background-color: #3b82f6;
-                border-radius: 2px;
+                background-color: #475569;
+                border-radius: 1px;
             }
         """)
         prog_layout.addWidget(self.progress_bar)
@@ -584,6 +593,7 @@ class ProjectSetupWidget(QWidget):
         if is_running:
             self.btn_start.setText("正在执行智能选片...")
             self.lbl_progress_step.setText(step_desc)
+            self.lbl_progress_pct.setText(f"{progress_pct}%")
             self.progress_bar.setValue(progress_pct)
         else:
             self.btn_start.setText(f"开始智能选片 ({self.total_jpg} 张)")
