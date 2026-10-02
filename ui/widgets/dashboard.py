@@ -259,20 +259,20 @@ class ProjectSetupWidget(QWidget):
         card_layout.setContentsMargins(32, 24, 32, 24)
         card_layout.setSpacing(12)
 
-        # 1. 顶部文件夹图标底座 (32x32 紧凑微圆角暗底，16px 矢量图标)
+        # 1. 顶部照片图标底座 (52x52 现代微圆角暗底，28px 矢量照片图标)
         icon_box = QFrame()
-        icon_box.setFixedSize(32, 32)
+        icon_box.setFixedSize(52, 52)
         icon_box.setStyleSheet("""
-            background-color: #1c1c22;
-            border: 1px solid #2a2a32;
-            border-radius: 4px;
+            background-color: #1a1a20;
+            border: 1px solid #282832;
+            border-radius: 6px;
         """)
         ib_layout = QVBoxLayout(icon_box)
         ib_layout.setContentsMargins(0, 0, 0, 0)
         ib_layout.setAlignment(Qt.AlignCenter)
 
         icon_label = QLabel()
-        pix = QIcon(str(_ICONS_DIR / "folder_large.svg")).pixmap(16, 16)
+        pix = QIcon(str(_ICONS_DIR / "photo.svg")).pixmap(28, 28)
         icon_label.setPixmap(pix)
         icon_label.setStyleSheet("border: none; background: transparent;")
         icon_label.setAlignment(Qt.AlignCenter)
