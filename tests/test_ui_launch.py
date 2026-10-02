@@ -316,8 +316,8 @@ def test_v2_2_ui_refinements_and_workflow_guards(qapp, tmp_path):
     assert hasattr(window, "filter_sort_bar")
     assert window.filter_sort_bar.height() == 36
 
-    # 7. 验证侧边栏分类集淘汰符号为低饱和感叹号 (!)
-    assert "!" in window.scenario_filter.card_vetoed.lbl_title.text()
+    # 7. 验证侧边栏分类集淘汰符号升级为专业矢量警戒图标 (alert.svg)
+    assert "alert" in window.scenario_filter.card_vetoed.icon_path
 
 
 def test_sorting_filtering_and_comparison_modes(qapp, tmp_path):

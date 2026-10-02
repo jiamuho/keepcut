@@ -1,32 +1,48 @@
 """
 商业级专业分类集导航列表 (Pro Collection List Filter) - V2 纯中性黑灰版
 对标 Capture One 目录收藏集与 Lightroom 交互规范：
-1. 废除青色发光边框与粗边框，采用平整深灰选区色块 (#242428) 与 2px 极细左侧指示线；
-2. 右侧数值纯净平铺，无多余药丸外框与阴影；
-3. 彻底杜绝文字截断，完美兼容高 DPI 缩放。
+1. 废除 Emoji/字符前缀，采用精致 13x13 矢量 SVG 图标 (全部照片/智能精选/淘汰废片)；
+2. 规范 16px 固定宽度图标槽位，确保全部分类集标题文本 100% 绝对水平对齐；
+3. 平整深灰选区色块 (#242428) 与 2px 极细左侧指示线；
+4. 右侧数值纯净平铺，完美兼容高 DPI 缩放。
 """
 
+from pathlib import Path
+from typing import Optional
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QButtonGroup
 )
 from utils.i18n import t
 
+_ICONS_DIR = Path(__file__).resolve().parent.parent.parent / "assets" / "icons"
+
 
 class ScenarioCollectionItem(QPushButton):
-    """单行分类集卡片 (平整深灰选区 + 左侧极细指示线 + 右侧纯净数值)"""
-    def __init__(self, prefix_symbol: str, title: str, parent=None):
+    """单行分类集卡片 (固定图标槽位 + 文字严密对齐 + 平整深灰选区)"""
+    def __init__(self, icon_path: str, title: str, parent=None, prefix_symbol: str = ""):
         super().__init__(parent)
         self.setCheckable(True)
         self.setFixedHeight(30)
         self.setCursor(Qt.PointingHandCursor)
+        self.icon_path = icon_path
+        self.prefix_symbol = prefix_symbol
+        self.raw_title = title
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(10, 0, 10, 0)
-        layout.setSpacing(6)
+        layout.setSpacing(8)
 
-        self.prefix_symbol = prefix_symbol
-        self.raw_title = title
+        # 1. 恒定 16x16 图标槽位 (彻底消除由于字符有无造成的缩进不对齐)
+        self.icon_label = QLabel()
+        self.icon_label.setFixedSize(16, 16)
+        self.icon_label.setAlignment(Qt.AlignCenter)
+        self.icon_label.setStyleSheet("background: transparent; border: none;")
+        self._load_icon(icon_path)
+        layout.addWidget(self.icon_label)
+
+        # 2. 纯净分类标题 (对齐起点严格恒定一致)
         self.lbl_title = QLabel()
         self.set_title(title)
         self.lbl_title.setStyleSheet("background: transparent; font-size: 12px; font-weight: 400; border: none; color: #a1a1aa;")
@@ -34,23 +50,24 @@ class ScenarioCollectionItem(QPushButton):
 
         layout.addStretch()
 
+        # 3. 右侧纯净数值标签
         self.badge = QLabel("0")
         self.badge.setStyleSheet("background: transparent; color: #71717a; font-size: 11px; font-weight: 400; border: none;")
         layout.addWidget(self.badge)
 
         self._apply_style(False)
 
+    def _load_icon(self, icon_path: str):
+        self.icon_path = icon_path
+        if icon_path and Path(icon_path).exists():
+            pix = QIcon(str(icon_path)).pixmap(13, 13)
+            self.icon_label.setPixmap(pix)
+        else:
+            self.icon_label.clear()
+
     def set_title(self, title: str):
         self.raw_title = title
-        if self.prefix_symbol == "!":
-            prefix = "<font color='#fde047'><b>!</b></font> "
-        elif self.prefix_symbol == "★":
-            prefix = "<font color='#94a3b8'>★</font> "
-        elif self.prefix_symbol:
-            prefix = f"{self.prefix_symbol} "
-        else:
-            prefix = ""
-        self.lbl_title.setText(f"{prefix}{title}")
+        self.lbl_title.setText(title)
 
     def set_badge_text(self, text: str):
         self.badge.setText(text)
@@ -88,7 +105,7 @@ class ScenarioCollectionItem(QPushButton):
 
 
 class ScenarioFilterWidget(QWidget):
-    """商业级分类集导航列表 (整行通栏纯中性黑灰排布)"""
+    """商业级分类集导航列表 (整行通栏纯中性黑灰排布，文字严密对齐)"""
     filter_changed = Signal(int)  # 0: 全部, 1: 精选, 2: 淘汰
 
     def __init__(self, parent=None):
@@ -105,9 +122,14 @@ class ScenarioFilterWidget(QWidget):
         self.btn_group = QButtonGroup(self)
         self.btn_group.setExclusive(True)
 
-        self.card_all = ScenarioCollectionItem("", t("sidebar.all_photos"), self)
-        self.card_selected = ScenarioCollectionItem("★", t("sidebar.ai_picks"), self)
-        self.card_vetoed = ScenarioCollectionItem("!", t("sidebar.rejects"), self)
+        # 换用统一规范的矢量 SVG 图标
+        grid_icon = str(_ICONS_DIR / "grid.svg")
+        star_icon = str(_ICONS_DIR / "star.svg")
+        alert_icon = str(_ICONS_DIR / "alert.svg")
+
+        self.card_all = ScenarioCollectionItem(grid_icon, t("sidebar.all_photos"), self)
+        self.card_selected = ScenarioCollectionItem(star_icon, t("sidebar.ai_picks"), self, prefix_symbol="★")
+        self.card_vetoed = ScenarioCollectionItem(alert_icon, t("sidebar.rejects"), self, prefix_symbol="!")
 
         self.btn_group.addButton(self.card_all, 0)
         self.btn_group.addButton(self.card_selected, 1)
@@ -167,4 +189,3 @@ class ScenarioFilterWidget(QWidget):
         self.card_all.set_badge_text(t("sidebar.badge_groups", count=groups_count))
         self.card_selected.set_badge_text(t("sidebar.badge_photos", count=selected_count))
         self.card_vetoed.set_badge_text(t("sidebar.badge_photos", count=vetoed_count))
-
