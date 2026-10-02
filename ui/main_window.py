@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import List, Optional, Dict
 from PySide6.QtCore import Qt, QThread, Signal, Slot, QSize, QSettings, QEvent
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtGui import QKeySequence, QShortcut, QIcon
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QSplitter,
     QListWidget, QListWidgetItem, QPushButton, QLabel, QComboBox,
@@ -38,6 +38,8 @@ from ui.widgets.face_strip import FaceStripWidget
 from ui.widgets.cluster_switcher import ClusterToleranceWidget
 from ui.styles import DARK_THEME_QSS
 from utils.image_io import ImageIO
+
+_ICONS_DIR = Path(__file__).resolve().parent.parent / "assets" / "icons"
 
 
 class FolderScanWorker(QThread):
@@ -81,12 +83,12 @@ class AnalysisWorker(QThread):
                 return
 
             # 阶段 1: 解析拍摄时间戳 (10% ~ 20%)
-            self.progress.emit(10, total, f"正在索引拍摄时间戳与元数据 ({total} 张)...")
+            self.progress.emit(10, total, "预计时间 计算中...")
             for idx, it in enumerate(self.items, start=1):
                 it.exif = ExifParser.parse(it.jpg_path)
                 if idx % 20 == 0 or idx == total:
                     pct = 10 + int((idx / total) * 10)
-                    self.progress.emit(pct, total, f"解析元数据 ({idx}/{total}): {it.stem}")
+                    self.progress.emit(pct, total, "预计时间 计算中...")
 
             # 阶段 2: AI 深度人脸质检与四向自适应直立化 (20% ~ 75%)
             analyzer = FaceAnalyzer()
@@ -97,18 +99,19 @@ class AnalysisWorker(QThread):
                 elapsed = time.perf_counter() - t_start
                 avg_time = elapsed / idx
                 rem_sec = int((total - idx) * avg_time)
-                time_str = f"剩余约 {rem_sec} 秒" if rem_sec < 60 else f"剩余约 {rem_sec // 60} 分 {rem_sec % 60} 秒"
-                self.progress.emit(pct, total, f"AI 人脸质检中 [{it.stem}] ({idx}/{total}) · {time_str}")
+                m = rem_sec // 60
+                s = rem_sec % 60
+                time_str = f"预计时间 {m}:{s:02d}"
+                self.progress.emit(pct, total, time_str)
 
             # 阶段 3: 多维语义连拍聚类 (结合三层审美硬门禁与容差档位) (75% ~ 85%)
-            preset_name = CLUSTER_PRESETS.get(self.cluster_mode, {}).get("name", self.cluster_mode)
-            self.progress.emit(75, total, f"正在按【{preset_name}】模式与审美硬门禁进行多维连拍聚类...")
+            self.progress.emit(75, total, "预计时间 0:05")
             cluster = BurstCluster(mode=self.cluster_mode)
             groups = cluster.cluster(self.items)
-            self.progress.emit(85, total, f"已智能收敛为 {len(groups)} 组连拍，准备双层漏斗选优...")
+            self.progress.emit(85, total, "预计时间 0:03")
 
             # 阶段 4: 双层漏斗排序决策 (85% ~ 100%)
-            self.progress.emit(88, total, "正在执行双层漏斗打分与选优决策...")
+            self.progress.emit(88, total, "预计时间 0:01")
             ranker = PhotoRanker(
                 weights=self.weights,
                 default_keep_count=self.keep_mode,
@@ -117,7 +120,7 @@ class AnalysisWorker(QThread):
             for g in groups:
                 ranker.rank_group(g, keep_count=self.keep_mode, dynamic_keep=self.dynamic_keep)
 
-            self.progress.emit(100, total, f"分析完成！共精炼为 {len(groups)} 组连拍")
+            self.progress.emit(100, total, "分析完成")
             self.finished_analysis.emit(self.items, groups)
 
         except Exception as e:
@@ -242,7 +245,10 @@ class MainWindow(QMainWindow):
 
         # 打开相册 / 更换文件夹 (商业级设计：全局常驻可见，支持 Ctrl+O 与最近历史下拉菜单)
         self.btn_open_folder = QToolButton()
-        self.btn_open_folder.setText("📁 打开相册")
+        self.btn_open_folder.setIcon(QIcon(str(_ICONS_DIR / "folder.svg")))
+        self.btn_open_folder.setIconSize(QSize(13, 13))
+        self.btn_open_folder.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.btn_open_folder.setText("打开相册")
         self.btn_open_folder.setToolTip("打开相册文件夹 (Ctrl+O)")
         self.btn_open_folder.setPopupMode(QToolButton.MenuButtonPopup)
         self.btn_open_folder.setFocusPolicy(Qt.NoFocus)
@@ -341,26 +347,6 @@ class MainWindow(QMainWindow):
         spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self.toolbar.addWidget(spacer)
 
-        self.btn_undo = QPushButton("↩ 撤回")
-        self.btn_undo.setEnabled(False)
-        self.btn_undo.setFocusPolicy(Qt.NoFocus)
-        self.btn_undo.setStyleSheet("""
-            QPushButton {
-                background-color: #1a1a1f;
-                color: #a1a1aa;
-                border: 1px solid #28282e;
-                border-radius: 3px;
-                padding: 4px 10px;
-                font-size: 11px;
-            }
-            QPushButton:hover {
-                background-color: #24242c;
-                color: #ffffff;
-            }
-        """)
-        self.btn_undo.clicked.connect(self._on_undo)
-        self.toolbar.addWidget(self.btn_undo)
-
         self.btn_dispatch = QPushButton("导出精选")
         self.btn_dispatch.setEnabled(False)
         self.btn_dispatch.setFocusPolicy(Qt.NoFocus)
@@ -389,7 +375,9 @@ class MainWindow(QMainWindow):
         self.toolbar.addWidget(self.btn_dispatch)
 
         # 智能选片准则说明小图标 (26x26px 置于顶栏最右侧边缘，不抢视线)
-        self.btn_pref = QPushButton("⚙")
+        self.btn_pref = QPushButton()
+        self.btn_pref.setIcon(QIcon(str(_ICONS_DIR / "settings.svg")))
+        self.btn_pref.setIconSize(QSize(14, 14))
         self.btn_pref.setFixedSize(26, 26)
         self.btn_pref.setFocusPolicy(Qt.NoFocus)
         self.btn_pref.setToolTip("智能选片准则说明")
@@ -399,13 +387,11 @@ class MainWindow(QMainWindow):
                 color: #71717a;
                 border: 1px solid #28282e;
                 border-radius: 3px;
-                font-size: 13px;
                 padding: 0px;
                 margin-left: 6px;
             }
             QPushButton:hover {
                 background-color: #24242c;
-                color: #e4e4e7;
                 border-color: #3f3f46;
             }
         """)
@@ -612,7 +598,7 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "recent_menu"):
             return
         self.recent_menu.clear()
-        act_browse = self.recent_menu.addAction("📁 选择其他文件夹... (Ctrl+O)")
+        act_browse = self.recent_menu.addAction(QIcon(str(_ICONS_DIR / "folder.svg")), "选择其他文件夹... (Ctrl+O)")
         act_browse.triggered.connect(self._on_browse_folder)
         self.recent_menu.addSeparator()
 
@@ -779,12 +765,12 @@ class MainWindow(QMainWindow):
             self.group_list.setCurrentRow(0)
 
         preset_name = CLUSTER_PRESETS.get(mode, {}).get("name", mode)
-        self.lbl_status.setText(f"⚡ 已即时按【{preset_name}】重组为 {len(self.groups)} 组连拍 (精选 {total_selected} 张，零等待)")
+        self.lbl_status.setText(f"已按【{preset_name}】模式重组为 {len(self.groups)} 组连拍 (精选 {total_selected} 张)")
 
     @Slot(int, int, str)
     def _on_analysis_progress(self, current: int, total: int, desc: str):
         self.setup_view.set_analyzing(True, desc, current)
-        self.lbl_status.setText(desc)
+        self.lbl_status.setText(f"{desc} ({current}%)")
 
     @Slot(list, list)
     def _on_analysis_finished(self, items: List[ImageItem], groups: List[BurstGroup]):
@@ -796,7 +782,7 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentIndex(1)
         self.btn_dispatch.setEnabled(True)
         if hasattr(self, 'btn_open_folder'):
-            self.btn_open_folder.setText("📁 更换相册")
+            self.btn_open_folder.setText("更换相册")
         if self.current_folder:
             self.lbl_album_title.setText(f"{self.current_folder.name}")
             if hasattr(self, 'lbl_sidebar_folder_name'):
@@ -1054,14 +1040,14 @@ class MainWindow(QMainWindow):
                     mode=DispatchMode.MOVE
                 )
                 self.last_dispatched_dir = dest_dir
-                self.btn_undo.setEnabled(True)
+                self._can_undo = True
                 QMessageBox.information(
                     self,
                     "归档成功",
                     f"已成功归档至：\n{dest_dir}\n\n"
                     f"共归档精选 JPG: {jpg_cnt} 张\n"
                     f"联动归档同名 RAW: {raw_cnt} 份\n\n"
-                    f"如需还原，可直接点击顶部的【撤回】按钮。"
+                    f"如需还原，可随时按快捷键 Ctrl+Z。"
                 )
                 self.lbl_status.setText(f"归档成功！{jpg_cnt} 张 JPG 与 {raw_cnt} 份 RAW 已移入 _精选。")
             except Exception as e:
@@ -1075,7 +1061,7 @@ class MainWindow(QMainWindow):
 
         try:
             r_jpg, r_raw = PhotoDispatcher.undo(self.last_dispatched_dir)
-            self.btn_undo.setEnabled(False)
+            self._can_undo = False
             QMessageBox.information(
                 self,
                 "撤回成功",
@@ -1182,7 +1168,7 @@ class MainWindow(QMainWindow):
             self.comp_view.toggle_focused_item()
             return
         elif event.key() == Qt.Key_Z and (event.modifiers() & Qt.ControlModifier):
-            if self.btn_undo.isEnabled():
+            if getattr(self, '_can_undo', False):
                 self._on_undo()
             return
         else:

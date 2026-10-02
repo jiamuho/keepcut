@@ -92,14 +92,14 @@ class ClusterToleranceWidget(QWidget):
         self.btn_group = QButtonGroup(self)
         self.btn_group.setExclusive(True)
 
-        self.btn_cons = ClusterModeButton("保守", "conservative", self)
-        self.btn_cons.setToolTip("细致抓拍模式：连拍间隔紧凑，对微表情极敏感，适合多表情保留")
+        self.btn_cons = ClusterModeButton("轻度去重", "conservative", self)
+        self.btn_cons.setToolTip("轻度去重：连拍分得更细，稍有微动即建新组，多留表情变化，防止漏片")
 
         self.btn_std = ClusterModeButton("标准", "standard", self)
-        self.btn_std.setToolTip("标准平衡模式 (推荐)：同景别同姿态智能收敛，人像写真黄金标准")
+        self.btn_std.setToolTip("标准去重 (推荐)：兼顾动作与表情，人像客片日常平衡推荐")
 
-        self.btn_agg = ClusterModeButton("激进", "aggressive", self)
-        self.btn_agg.setToolTip("深度去重模式：强力缩减总组数，同机位同动作深度折叠出片")
+        self.btn_agg = ClusterModeButton("强力去重", "aggressive", self)
+        self.btn_agg.setToolTip("强力去重：同机位动作深度合并，快速去重，只挑顶尖大片")
 
         self.btn_group.addButton(self.btn_cons, 0)
         self.btn_group.addButton(self.btn_std, 1)

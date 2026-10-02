@@ -17,8 +17,8 @@ from core.data_models import ImageItem, BurstGroup
 # 聚类激进程度预设档位配置 (对标 Aftershoot / Narrative Select 商业级规范)
 CLUSTER_PRESETS: Dict[str, Dict[str, Any]] = {
     "conservative": {
-        "name": "细致抓拍 (保守)",
-        "desc": "连拍间隔紧凑，对微表情和微动作极度敏感，适合多表情保留与抓拍写真",
+        "name": "轻度去重",
+        "desc": "连拍分得更细，稍有微动即建新组，多留表情变化，防止漏片",
         "time_threshold_seconds": 2.5,
         "max_group_duration_seconds": 10.0,
         "dhash_distance_threshold": 12,
@@ -28,8 +28,8 @@ CLUSTER_PRESETS: Dict[str, Dict[str, Any]] = {
         "max_scale_ratio": 1.8,
     },
     "standard": {
-        "name": "标准平衡 (推荐)",
-        "desc": "容忍模特呼吸与短暂停顿，同景别同姿态智能收敛，人像客片日常黄金标准",
+        "name": "标准",
+        "desc": "兼顾动作与表情，人像客片日常平衡推荐",
         "time_threshold_seconds": 12.0,
         "max_group_duration_seconds": 55.0,
         "dhash_distance_threshold": 22,
@@ -39,8 +39,8 @@ CLUSTER_PRESETS: Dict[str, Dict[str, Any]] = {
         "max_scale_ratio": 2.0,
     },
     "aggressive": {
-        "name": "深度去重 (激进)",
-        "desc": "强力缩减总组数，同机位同动作深度折叠，只保送最顶尖精品成片",
+        "name": "强力去重",
+        "desc": "同机位动作深度合并，快速去重，只挑顶尖大片",
         "time_threshold_seconds": 15.0,
         "max_group_duration_seconds": 120.0,
         "dhash_distance_threshold": 28,

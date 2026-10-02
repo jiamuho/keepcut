@@ -32,7 +32,7 @@ def test_photo_ranker_veto_and_scoring():
     # 2. 闭眼废片：虽然构图锐度好，但闭眼
     item_blink = ImageItem(stem="DSC0002", jpg_path=Path("DSC0002.JPG"))
     item_blink.is_vetoed = True
-    item_blink.veto_reason = "闭眼或半闭眼"
+    item_blink.veto_reason = "闭眼"
     item_blink.primary_face = FaceMetric(
         sharpness=130.0,
         eye_openness=0.20,
@@ -43,7 +43,7 @@ def test_photo_ranker_veto_and_scoring():
     # 3. 脱焦废片：睁眼了但焦点脱焦
     item_blurry = ImageItem(stem="DSC0003", jpg_path=Path("DSC0003.JPG"))
     item_blurry.is_vetoed = True
-    item_blurry.veto_reason = "眼部焦点脱焦模糊"
+    item_blurry.veto_reason = "焦点脱焦"
     item_blurry.primary_face = FaceMetric(
         sharpness=15.0,
         eye_openness=0.90,
@@ -211,7 +211,7 @@ def test_back_view_recognition_and_scoring():
     # 2. 严重脱焦的背影人像
     item_back_blurry = ImageItem(stem="BACK_02", jpg_path=Path("BACK_02.JPG"), is_back_view=True)
     item_back_blurry.is_vetoed = True
-    item_back_blurry.veto_reason = "主体发丝严重脱焦"
+    item_back_blurry.veto_reason = "发丝脱焦"
     item_back_blurry.primary_face = FaceMetric(
         sharpness=8.0,
         eye_openness=1.0,
@@ -238,7 +238,7 @@ def test_single_item_group_veto_not_selected():
 
     item_blurry = ImageItem(stem="BLUR_01", jpg_path=Path("BLUR_01.JPG"))
     item_blurry.is_vetoed = True
-    item_blurry.veto_reason = "眼部焦点脱焦模糊"
+    item_blurry.veto_reason = "焦点脱焦"
     item_blurry.primary_face = FaceMetric(
         sharpness=10.0,
         eye_openness=0.90,
@@ -347,13 +347,13 @@ def test_defocus_priority_over_blinking():
     if not face.is_back_view:
         if face.is_defocused:
             item.is_vetoed = True
-            item.veto_reason = "眼部焦点脱焦模糊"
+            item.veto_reason = "焦点脱焦"
         elif face.is_blinking and not face.is_smiling_eye:
             item.is_vetoed = True
-            item.veto_reason = "闭眼或眨眼中途"
+            item.veto_reason = "闭眼"
 
     assert item.is_vetoed is True
-    assert item.veto_reason == "眼部焦点脱焦模糊"
+    assert item.veto_reason == "焦点脱焦"
 
 
 def test_side_profile_single_sclera_evaluation():

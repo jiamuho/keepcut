@@ -6,6 +6,11 @@ Obsidian Neutral Studio 专业摄影工坊设计系统样式表 (V2 纯中性黑
 3. 平整深灰选区色块 (#242428) 与 2px 极细微光指示线，彻底消灭孤立浮空绿色线框盒；
 4. 4px 极简悬浮圆角暗色微型滚动条，与深色工作台浑然一体。
 """
+from pathlib import Path
+
+_ICONS_DIR = Path(__file__).resolve().parent.parent / "assets" / "icons"
+_CHEVRON_SVG = str(_ICONS_DIR / "chevron_down.svg").replace("\\", "/")
+_CHEVRON_HOVER_SVG = str(_ICONS_DIR / "chevron_down_hover.svg").replace("\\", "/")
 
 DARK_THEME_QSS = """
 /* 全局基础设置 */
@@ -94,7 +99,7 @@ QComboBox, QSpinBox {
     background-color: #18181c;
     border: 1px solid #28282e;
     border-radius: 3px;
-    padding: 4px 8px;
+    padding: 4px 22px 4px 8px;
     color: #e4e4e7;
 }
 
@@ -103,8 +108,21 @@ QComboBox:hover, QSpinBox:hover {
 }
 
 QComboBox::drop-down {
+    subcontrol-origin: padding;
+    subcontrol-position: center right;
+    width: 16px;
     border: none;
-    width: 18px;
+    margin-right: 4px;
+}
+
+QComboBox::down-arrow {
+    image: url("__CHEVRON_SVG__");
+    width: 9px;
+    height: 9px;
+}
+
+QComboBox::down-arrow:hover {
+    image: url("__CHEVRON_HOVER_SVG__");
 }
 
 QComboBox QAbstractItemView {
@@ -255,3 +273,4 @@ QToolTip {
     font-size: 11px;
 }
 """
+DARK_THEME_QSS = DARK_THEME_QSS.replace("__CHEVRON_SVG__", _CHEVRON_SVG).replace("__CHEVRON_HOVER_SVG__", _CHEVRON_HOVER_SVG)

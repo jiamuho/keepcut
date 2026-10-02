@@ -3,11 +3,16 @@
 承载范围筛选、状态过滤、三大排序策略 (时间/评分/精选淘汰优先) 以及三大并排对比视图模式。
 """
 
+from pathlib import Path
 from typing import Dict, Any
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QWidget, QPushButton, QComboBox
 )
+
+_ICONS_DIR = Path(__file__).resolve().parent.parent.parent / "assets" / "icons"
+_CHEVRON_SVG = str(_ICONS_DIR / "chevron_down.svg").replace("\\", "/")
+_CHEVRON_HOVER_SVG = str(_ICONS_DIR / "chevron_down_hover.svg").replace("\\", "/")
 
 
 class FilterSortHeaderBar(QFrame):
@@ -36,11 +41,11 @@ class FilterSortHeaderBar(QFrame):
                 background-color: #1a1a1f;
                 border: 1px solid #28282e;
                 border-radius: 3px;
-                padding: 2px 8px;
+                padding: 2px 20px 2px 8px;
                 color: #d4d4d8;
                 font-size: 11px;
                 font-weight: 400;
-                min-width: 72px;
+                min-width: 76px;
             }
             QComboBox:hover {
                 background-color: #222228;
@@ -48,8 +53,19 @@ class FilterSortHeaderBar(QFrame):
                 color: #ffffff;
             }
             QComboBox::drop-down {
+                subcontrol-origin: padding;
+                subcontrol-position: center right;
+                width: 16px;
                 border: none;
-                width: 14px;
+                margin-right: 4px;
+            }
+            QComboBox::down-arrow {
+                image: url("__CHEVRON_SVG__");
+                width: 9px;
+                height: 9px;
+            }
+            QComboBox::down-arrow:hover {
+                image: url("__CHEVRON_HOVER_SVG__");
             }
             QComboBox QAbstractItemView {
                 background-color: #18181c;
@@ -99,7 +115,7 @@ class FilterSortHeaderBar(QFrame):
                 border-color: #52525b;
                 font-weight: 600;
             }
-        """)
+        """.replace("__CHEVRON_SVG__", _CHEVRON_SVG).replace("__CHEVRON_HOVER_SVG__", _CHEVRON_HOVER_SVG))
         self._sort_ascending = False  # 默认降序 (高分在前 / 最新在前)
         self._init_ui()
 

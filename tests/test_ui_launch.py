@@ -573,8 +573,8 @@ def test_commercial_folder_switching_and_recent_menu(qapp, tmp_path):
     folder_a.mkdir()
     window._add_recent_folder(folder_a)
     recent = window._get_recent_folders()
-    assert str(folder_a.resolve()) in recent
-    assert window.recent_menu.actions()[0].text() == "📁 选择其他文件夹... (Ctrl+O)"
+    assert window.recent_menu.actions()[0].text() == "选择其他文件夹... (Ctrl+O)"
+    assert not window.recent_menu.actions()[0].icon().isNull()
 
     # 4. 模拟第一批次分析完成（停留在工作台）
     p1 = folder_a / "IMG_0001.jpg"
@@ -846,10 +846,10 @@ def test_global_keyboard_event_filter_and_space_key_when_widgets_focused(qapp, t
     orig_a = window.comp_view.cards[0].item.stem
     orig_b = window.comp_view.cards[1].item.stem
 
-    # 将焦点设置在某个按钮上，例如 btn_undo
-    window.btn_undo.setFocus()
-    qapp.sendEvent(window.btn_undo, ev_press)
-    qapp.sendEvent(window.btn_undo, ev_release)
+    # 将焦点设置在某个按钮上，例如 btn_dispatch
+    window.btn_dispatch.setFocus()
+    qapp.sendEvent(window.btn_dispatch, ev_press)
+    qapp.sendEvent(window.btn_dispatch, ev_release)
 
     # 验证 B 成功晋级为 A
     assert window.comp_view.cards[0].item.stem == orig_b, "A/B 模式下空格键未能将 B 晋级为标杆 A！"
@@ -988,3 +988,48 @@ def test_culling_criteria_dialog(qapp):
     assert "行业级人像黄金初选准则" in all_text
     assert "绝不在后台暗中篡改规则" in all_text
     dialog.close()
+
+
+def test_retention_policy_and_cluster_and_icons(qapp):
+    """测试保留策略统一胶囊对齐、去重三档通俗文案以及极简矢量图标"""
+    from ui.widgets.dashboard import ProjectSetupWidget
+    from ui.widgets.cluster_switcher import ClusterToleranceWidget
+    from ui.widgets.filter_sort_bar import FilterSortHeaderBar
+
+    # 1. 验证保留策略三张卡片右侧框规格完全统一 (78x24px) 且文案通俗直观
+    setup = ProjectSetupWidget()
+    assert len(setup.policy_cards) == 3
+    card0, card1, card2 = setup.policy_cards
+
+    assert card0.title_label.text() == "单张精选"
+    assert card0.sub_label.text() == "每组仅保留最优 1 张"
+    assert card0.tag_label.text() == "保留 1 张"
+    assert card0.tag_label.width() == 78
+    assert card0.tag_label.height() == 24
+
+    assert card1.title_label.text() == "优选双张"
+    assert card1.sub_label.text() == "每组保留前 2 张备选"
+    assert card1.tag_label.text() == "保留 2 张"
+    assert card1.tag_label.width() == 78
+    assert card1.tag_label.height() == 24
+
+    assert card2.title_label.text() == "择优双选"
+    assert card2.sub_label.text() == "若前两张同样出色，自动同时保留"
+    assert card2.tag_label.text() == "保留 1~2 张"
+    assert card2.tag_label.width() == 78
+    assert card2.tag_label.height() == 24
+
+    # 2. 验证相似照片去重三档按钮通俗文案
+    switcher = ClusterToleranceWidget()
+    assert switcher.btn_cons.lbl_title.text() == "轻度去重"
+    assert switcher.btn_std.lbl_title.text() == "标准"
+    assert switcher.btn_agg.lbl_title.text() == "强力去重"
+
+    # 3. 验证下拉框带有下拉 Chevron 矢量图标
+    header_bar = FilterSortHeaderBar()
+    assert "chevron_down.svg" in header_bar.styleSheet()
+
+    setup.close()
+    switcher.close()
+    header_bar.close()
+

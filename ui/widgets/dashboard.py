@@ -9,7 +9,7 @@
 from pathlib import Path
 from typing import Optional, List
 from PySide6.QtCore import Qt, Signal, QRectF
-from PySide6.QtGui import QPainter, QColor, QPen, QPainterPath, QPixmap
+from PySide6.QtGui import QPainter, QColor, QPen, QPainterPath, QPixmap, QIcon
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame,
     QProgressBar, QStackedWidget
@@ -17,6 +17,8 @@ from PySide6.QtWidgets import (
 
 from utils.image_io import ImageIO
 from ui.widgets.cluster_switcher import ClusterToleranceWidget
+
+_ICONS_DIR = Path(__file__).resolve().parent.parent.parent / "assets" / "icons"
 
 
 class AlbumCoverStackWidget(QWidget):
@@ -119,8 +121,11 @@ class PolicyOptionCard(QFrame):
         text_layout.addWidget(self.sub_label)
         layout.addLayout(text_layout, 1)
 
-        # 右侧标签胶囊
+        # 右侧标签胶囊 (统一 78x24px 居中对齐，排版彻底规整)
         self.tag_label = QLabel(tag)
+        self.tag_label.setFixedWidth(78)
+        self.tag_label.setFixedHeight(24)
+        self.tag_label.setAlignment(Qt.AlignCenter)
         layout.addWidget(self.tag_label)
 
         self.update_style()
@@ -144,16 +149,15 @@ class PolicyOptionCard(QFrame):
             self.title_label.setStyleSheet("color: #ffffff; font-size: 12px; font-weight: 600; border: none; background: transparent;")
             self.sub_label.setStyleSheet("color: #a1a1aa; font-size: 11px; border: none; background: transparent;")
             self.tag_label.setStyleSheet("""
-                background-color: #27272a;
-                color: #e4e4e7;
+                background-color: #24252e;
+                color: #f4f4f5;
                 font-size: 11px;
-                font-weight: 500;
-                border: 1px solid #3f3f46;
-                border-radius: 2px;
-                padding: 2px 6px;
+                font-weight: 600;
+                border: 1px solid #52525b;
+                border-radius: 3px;
             """)
         else:
-            # 未选中状态：纯粹中性微暗底色
+            # 未选中状态：纯粹中性微暗底色，右侧胶囊保留统一规整的平整边框
             self.setStyleSheet("""
                 QFrame {
                     background-color: #141417;
@@ -170,12 +174,12 @@ class PolicyOptionCard(QFrame):
             self.title_label.setStyleSheet("color: #a1a1aa; font-size: 12px; font-weight: 400; border: none; background: transparent;")
             self.sub_label.setStyleSheet("color: #52525b; font-size: 11px; border: none; background: transparent;")
             self.tag_label.setStyleSheet("""
-                background-color: transparent;
-                color: #52525b;
+                background-color: #16161a;
+                color: #71717a;
                 font-size: 11px;
-                border: 1px solid #202026;
-                border-radius: 2px;
-                padding: 2px 6px;
+                font-weight: 500;
+                border: 1px solid #27272f;
+                border-radius: 3px;
             """)
 
     def mousePressEvent(self, event):
@@ -261,8 +265,10 @@ class ProjectSetupWidget(QWidget):
         ib_layout.setContentsMargins(0, 0, 0, 0)
         ib_layout.setAlignment(Qt.AlignCenter)
 
-        icon_label = QLabel("📷")
-        icon_label.setStyleSheet("font-size: 22px; border: none; background: transparent;")
+        icon_label = QLabel()
+        pix = QIcon(str(_ICONS_DIR / "folder_large.svg")).pixmap(24, 24)
+        icon_label.setPixmap(pix)
+        icon_label.setStyleSheet("border: none; background: transparent;")
         icon_label.setAlignment(Qt.AlignCenter)
         ib_layout.addWidget(icon_label)
         card_layout.addWidget(icon_box, 0, Qt.AlignCenter)
@@ -418,7 +424,7 @@ class ProjectSetupWidget(QWidget):
         card_layout.addLayout(stats_box)
 
         # 4. 高辨识度分段卡片式每组保留策略
-        policy_header = QLabel("连拍每组保留策略:")
+        policy_header = QLabel("保留策略:")
         policy_header.setStyleSheet("color: #a1a1aa; font-weight: 600; font-size: 12px; border: none; background: transparent;")
         card_layout.addWidget(policy_header)
 
@@ -426,21 +432,21 @@ class ProjectSetupWidget(QWidget):
 
         card_top1 = PolicyOptionCard(
             0,
-            "极致精选 (推荐)",
-            "每组仅保留 1 张焦点与神态最完美的照片",
-            "每组 1 张"
+            "单张精选",
+            "每组仅保留最优 1 张",
+            "保留 1 张"
         )
         card_top2 = PolicyOptionCard(
             1,
-            "优选备用",
-            "每组保留 Top 2，为挑片留出备选空间",
-            "每组 2 张"
+            "优选双张",
+            "每组保留前 2 张备选",
+            "保留 2 张"
         )
         card_dynamic = PolicyOptionCard(
             2,
-            "智能动态分差",
-            "当第 2 名微表情极佳且分差 < 3% 时自动同时保留",
-            "动态 1~2 张"
+            "择优双选",
+            "若前两张同样出色，自动同时保留",
+            "保留 1~2 张"
         )
 
         for c in [card_top1, card_top2, card_dynamic]:
@@ -451,9 +457,9 @@ class ProjectSetupWidget(QWidget):
         # 默认选中第 0 项
         self._on_policy_card_clicked(0)
 
-        # 4.2 连拍聚合程度 (相似度容差调节)
+        # 4.2 连拍聚合去重程度
         cluster_row = QHBoxLayout()
-        cluster_header = QLabel("连拍聚合度 (容差):")
+        cluster_header = QLabel("相似照片去重:")
         cluster_header.setStyleSheet("color: #a1a1aa; font-weight: 600; font-size: 12px; border: none; background: transparent;")
         cluster_row.addWidget(cluster_header)
         cluster_row.addStretch()
@@ -472,7 +478,7 @@ class ProjectSetupWidget(QWidget):
 
         prog_header_row = QHBoxLayout()
         prog_header_row.setContentsMargins(0, 0, 0, 0)
-        self.lbl_progress_step = QLabel("准备开始分析...")
+        self.lbl_progress_step = QLabel("预计时间 计算中...")
         self.lbl_progress_step.setStyleSheet("color: #a1a1aa; font-size: 11px; font-weight: 400;")
         prog_header_row.addWidget(self.lbl_progress_step)
 

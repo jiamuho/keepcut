@@ -93,7 +93,7 @@ class FaceAnalyzer:
         img = ImageIO.read_cv2(item.jpg_path)
         if img is None:
             item.is_vetoed = True
-            item.veto_reason = "无法读取图像文件"
+            item.veto_reason = "坏损文件"
             return item
 
         h, w = img.shape[:2]
@@ -152,7 +152,7 @@ class FaceAnalyzer:
             # 单人写真未检出前景主体正脸时 (如模特走道远景背影，或仅背景有虚化微小路人)
             if global_sharpness < self.sharpness_threshold * 0.5:
                 item.is_vetoed = True
-                item.veto_reason = "未检测到人脸且全图严重模糊"
+                item.veto_reason = "画面模糊"
             else:
                 # 全图清晰的无正脸照片 (如纯背影氛围照 / 环境空镜大片)
                 item.is_back_view = True
@@ -200,14 +200,14 @@ class FaceAnalyzer:
         if not primary.is_back_view:
             if primary.is_defocused:
                 item.is_vetoed = True
-                item.veto_reason = "眼部焦点脱焦模糊"
+                item.veto_reason = "焦点脱焦"
             elif primary.is_blinking and not primary.is_smiling_eye:
                 item.is_vetoed = True
-                item.veto_reason = "闭眼或眨眼中途"
+                item.veto_reason = "闭眼"
         else:
             if primary.is_defocused:
                 item.is_vetoed = True
-                item.veto_reason = "主体发丝严重脱焦"
+                item.veto_reason = "发丝脱焦"
 
         self._cache_image_buffers(item, img)
         return item
