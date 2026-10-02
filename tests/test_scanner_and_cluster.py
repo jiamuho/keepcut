@@ -184,9 +184,17 @@ def test_burst_cluster_hard_invariants():
     it_back.dhash = hex(0)
     it_back.is_back_view = True
 
-    cluster = BurstCluster(mode="aggressive")  # 哪怕是最激进模式
-    groups = cluster.cluster([it_front, it_back])
-    assert len(groups) == 2, "正面人像与背影不可合并"
+    # 标准模式下保持类别隔离
+    cluster_std = BurstCluster(mode="standard")
+    groups_std = cluster_std.cluster([it_front, it_back])
+    assert len(groups_std) == 2, "标准模式下正面人像与背影不可合并"
+
+    # 激进模式下同机位超高构图重合深度折叠
+    cluster_agg = BurstCluster(mode="aggressive")
+    groups_agg = cluster_agg.cluster([it_front, it_back])
+    assert len(groups_agg) == 1, "激进模式下同机位超高构图重合深度折叠合并为一组"
+
+    cluster = cluster_std
 
     # 2. 景别锁测试：大头特写 vs 全身远景绝对互斥
     it_closeup = ImageItem(stem="closeup", jpg_path=Path("closeup.jpg"))

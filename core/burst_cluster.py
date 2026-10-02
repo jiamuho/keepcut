@@ -41,12 +41,12 @@ CLUSTER_PRESETS: Dict[str, Dict[str, Any]] = {
     "aggressive": {
         "name": "深度去重 (激进)",
         "desc": "强力缩减总组数，同机位同动作深度折叠，只保送最顶尖精品成片",
-        "time_threshold_seconds": 30.0,
+        "time_threshold_seconds": 15.0,
         "max_group_duration_seconds": 120.0,
         "dhash_distance_threshold": 28,
         "dhash_anchor_threshold": 32,
-        "max_yaw_delta": 50.0,
-        "max_pitch_delta": 40.0,
+        "max_yaw_delta": 60.0,
+        "max_pitch_delta": 45.0,
         "max_scale_ratio": 3.8,
     },
 }
@@ -121,11 +121,16 @@ class BurstCluster:
     # ================== 三大审美硬门禁 (Invariants) ==================
 
     @staticmethod
-    def _check_view_orientation_invariant(it1: ImageItem, it2: ImageItem) -> bool:
+    def _check_view_orientation_invariant(it1: ImageItem, it2: ImageItem, mode: str = "standard", dist: int = 999) -> bool:
         """
         硬门禁 1: 视角与朝向一致性锁。
-        正面人像、背影氛围照与空镜环境照绝对互斥，严禁跨类别合并。
+        正面人像、背影氛围照与空镜环境照类别隔离。
+        在激进模式 (aggressive) 下，若同机位超高构图重合 (dist <= 10)，允许回眸转身微动作深度折叠，
+        彻底将同机位转身连拍收敛为 1 组，并挑选最美元气正脸。
         """
+        if mode == "aggressive" and dist <= 10:
+            return True
+
         has_face_1 = it1.primary_face is not None and not it1.is_back_view
         has_face_2 = it2.primary_face is not None and not it2.is_back_view
         
@@ -166,15 +171,32 @@ class BurstCluster:
         return True
 
     @staticmethod
-    def _check_pose_yaw_pitch_invariant(it1: ImageItem, it2: ImageItem, max_yaw: float, max_pitch: float) -> bool:
+    def _check_pose_yaw_pitch_invariant(
+        it1: ImageItem,
+        it2: ImageItem,
+        max_yaw: float,
+        max_pitch: float,
+        mode: str = "standard",
+        dist: int = 999,
+    ) -> bool:
         """
         硬门禁 3: 核心动作姿态锁。
         通过头部偏航角 Yaw 与俯仰角 Pitch 变化检测动作重构。
         当模特发生大幅度转头换动作时，绝不合并。
+        在激进模式下，若同机位超高构图重合 (dist <= 10)，放宽姿态角至 85度/60度，允许连续回眸动作折叠。
         """
         # 若任一照片为背影氛围照或无正脸，跳过五官姿态角门禁
         if it1.is_back_view or it2.is_back_view or it1.primary_face is None or it2.primary_face is None:
             return True
+
+        if mode == "aggressive":
+            if dist <= 10:
+                max_yaw = 85.0
+                max_pitch = 60.0
+            else:
+                max_yaw = 60.0
+                max_pitch = 45.0
+
         f1 = it1.primary_face
         f2 = it2.primary_face
         dyaw = abs(f1.yaw - f2.yaw)
@@ -254,23 +276,23 @@ class BurstCluster:
             dist_anchor = self.hamming_distance(anchor_hash, curr_hash)
 
             # --- 校验三层审美硬门禁 ---
-            # 1. 视角朝向锁
-            view_ok = self._check_view_orientation_invariant(prev_item, curr_item)
+            # 1. 视角朝向锁 (支持激进模式同机位深度折叠)
+            view_ok = self._check_view_orientation_invariant(prev_item, curr_item, mode=self.mode, dist=dist_prev)
             # 2. 景别尺度锁 (相邻与锚点双重约束)
             scale_ok = (
                 self._check_scale_framing_invariant(prev_item, curr_item, self.max_scale_ratio) and
-                self._check_scale_framing_invariant(anchor_item, curr_item, self.max_scale_ratio * 1.25)
+                self._check_scale_framing_invariant(anchor_item, curr_item, self.max_scale_ratio * 1.35)
             )
             # 3. 动作姿态锁 (相邻与锚点双重约束)
             pose_ok = (
-                self._check_pose_yaw_pitch_invariant(prev_item, curr_item, self.max_yaw_delta, self.max_pitch_delta) and
-                self._check_pose_yaw_pitch_invariant(anchor_item, curr_item, self.max_yaw_delta * 1.3, self.max_pitch_delta * 1.3)
+                self._check_pose_yaw_pitch_invariant(prev_item, curr_item, self.max_yaw_delta, self.max_pitch_delta, mode=self.mode, dist=dist_prev) and
+                self._check_pose_yaw_pitch_invariant(anchor_item, curr_item, self.max_yaw_delta * 1.3, self.max_pitch_delta * 1.3, mode=self.mode, dist=dist_anchor)
             )
 
-            # 超高相似度微动作弹性时间奖励 (当构图高度重合，如 dist_prev <= 6，微幅放宽时间)
+            # 超高相似度微动作弹性时间奖励 (当构图高度重合，如 dist_prev <= 4，微幅放宽时间)
             effective_time_threshold = self.time_threshold_seconds
-            if dist_prev <= 6 and pose_ok and scale_ok:
-                effective_time_threshold = self.time_threshold_seconds * 1.3
+            if dist_prev <= 4 and pose_ok and scale_ok:
+                effective_time_threshold = self.time_threshold_seconds * 1.25
 
             # 综合判定连拍合并：
             # 1. 守住三层硬门禁 (视角、景别、姿态)
