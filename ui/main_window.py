@@ -226,7 +226,7 @@ class MainWindow(QMainWindow):
         self._init_statusbar()
 
     def _init_toolbar(self):
-        """顶部全局导航与操作栏"""
+        """顶部全局导航与操作栏 (Obsidian Studio Pro 简约通透)"""
         self.toolbar = QToolBar("全局操作栏")
         self.toolbar.setMovable(False)
         self.addToolBar(self.toolbar)
@@ -235,16 +235,16 @@ class MainWindow(QMainWindow):
         self.btn_back_setup = QPushButton("📁 更换相册")
         self.btn_back_setup.setStyleSheet("""
             QPushButton {
-                background-color: #2b303c;
+                background-color: #1a1e27;
                 color: #e2e8f0;
-                border: 1px solid #475569;
+                border: 1px solid #282f3d;
                 border-radius: 6px;
                 padding: 4px 12px;
                 font-size: 12px;
             }
             QPushButton:hover {
-                background-color: #374151;
-                border-color: #10b981;
+                background-color: #242b38;
+                border-color: #059669;
             }
         """)
         self.btn_back_setup.clicked.connect(self._on_back_to_setup)
@@ -257,28 +257,18 @@ class MainWindow(QMainWindow):
         self.lbl_album_title.setStyleSheet("font-size: 13px; font-weight: bold; color: #f1f5f9; padding-left: 8px;")
         self.toolbar.addWidget(self.lbl_album_title)
 
-        # 结果统计胶囊
+        # 结果统计胶囊 (低饱和度沉稳配色)
         self.badge_all = QLabel("全部: 0")
-        self.badge_all.setStyleSheet("color: #94a3b8; font-size: 11px; padding: 2px 8px; margin-left: 10px; background-color: #1e222a; border-radius: 4px;")
+        self.badge_all.setStyleSheet("color: #94a3b8; font-size: 11px; padding: 2px 10px; margin-left: 12px; background-color: #161922; border: 1px solid #232835; border-radius: 4px;")
         self.toolbar.addWidget(self.badge_all)
 
         self.badge_selected = QLabel("★ 精选: 0")
-        self.badge_selected.setStyleSheet("color: #34d399; font-weight: bold; font-size: 11px; padding: 2px 8px; margin-left: 6px; background-color: #162a22; border-radius: 4px;")
+        self.badge_selected.setStyleSheet("color: #34d399; font-weight: bold; font-size: 11px; padding: 2px 10px; margin-left: 6px; background-color: #0f231b; border: 1px solid #059669; border-radius: 4px;")
         self.toolbar.addWidget(self.badge_selected)
 
         self.badge_vetoed = QLabel("❌ 淘汰: 0")
-        self.badge_vetoed.setStyleSheet("color: #f87171; font-size: 11px; padding: 2px 8px; margin-left: 6px; background-color: #2b1d20; border-radius: 4px;")
+        self.badge_vetoed.setStyleSheet("color: #fda4af; font-size: 11px; padding: 2px 10px; margin-left: 6px; background-color: #221417; border: 1px solid #9f1239; border-radius: 4px;")
         self.toolbar.addWidget(self.badge_vetoed)
-
-        # 连拍聚合程度 (相似度容差) 实时切换控件
-        self.toolbar.addSeparator()
-        lbl_cluster = QLabel("连拍聚合:")
-        lbl_cluster.setStyleSheet("color: #64748b; font-size: 11px; font-weight: bold; margin-left: 8px; margin-right: 4px;")
-        self.toolbar.addWidget(lbl_cluster)
-
-        self.cluster_switcher = ClusterToleranceWidget(default_mode="standard", parent=self)
-        self.cluster_switcher.tolerance_changed.connect(self._on_cluster_mode_changed)
-        self.toolbar.addWidget(self.cluster_switcher)
 
         # 右侧操作区
         spacer = QWidget()
@@ -300,21 +290,23 @@ class MainWindow(QMainWindow):
         self.btn_dispatch.setEnabled(False)
         self.btn_dispatch.setStyleSheet("""
             QPushButton {
-                background-color: #10b981;
-                border: none;
+                background-color: #059669;
+                border: 1px solid #10b981;
                 border-radius: 6px;
                 color: #ffffff;
                 font-weight: bold;
-                padding: 6px 16px;
+                padding: 6px 18px;
                 font-size: 13px;
                 margin-left: 8px;
             }
             QPushButton:hover {
-                background-color: #059669;
+                background-color: #10b981;
+                border-color: #34d399;
             }
             QPushButton:disabled {
-                background-color: #374151;
-                color: #6b7280;
+                background-color: #1a2722;
+                border-color: #17382c;
+                color: #4d7a68;
             }
         """)
         self.btn_dispatch.clicked.connect(self._on_dispatch)
@@ -324,13 +316,14 @@ class MainWindow(QMainWindow):
         """专业核审三区工作台"""
         self.workstation = QSplitter(Qt.Horizontal)
 
-        # 左侧导航栏 (240px)
+        # 左侧导航栏 (260px)
         sidebar = QWidget()
         sidebar_layout = QVBoxLayout(sidebar)
-        sidebar_layout.setContentsMargins(8, 8, 8, 8)
-        sidebar_layout.setSpacing(8)
+        sidebar_layout.setContentsMargins(10, 10, 10, 10)
+        sidebar_layout.setSpacing(10)
 
-        filter_header = QLabel("视图范围")
+        # 1. 视图范围 (全部 / 精选 / 淘汰)
+        filter_header = QLabel("视图范围 (VIEW SCOPE)")
         filter_header.setStyleSheet("color: #64748b; font-size: 11px; font-weight: bold; letter-spacing: 0.5px;")
         sidebar_layout.addWidget(filter_header)
 
@@ -338,6 +331,16 @@ class MainWindow(QMainWindow):
         self.scenario_filter.filter_changed.connect(self._on_filter_changed)
         sidebar_layout.addWidget(self.scenario_filter)
 
+        # 2. 连拍动作聚合度策略 (下放左侧栏，控制流与下方列表闭环)
+        cluster_header = QLabel("连拍聚合策略 (BURST TOLERANCE)")
+        cluster_header.setStyleSheet("color: #64748b; font-size: 11px; font-weight: bold; letter-spacing: 0.5px; margin-top: 6px;")
+        sidebar_layout.addWidget(cluster_header)
+
+        self.cluster_switcher = ClusterToleranceWidget(default_mode="standard", parent=self)
+        self.cluster_switcher.tolerance_changed.connect(self._on_cluster_mode_changed)
+        sidebar_layout.addWidget(self.cluster_switcher)
+
+        # 3. 连拍动作组列表
         group_header = QLabel("连拍动作组 (BURSTS)")
         group_header.setStyleSheet("color: #64748b; font-size: 11px; font-weight: bold; letter-spacing: 0.5px; margin-top: 6px;")
         sidebar_layout.addWidget(group_header)
@@ -353,7 +356,7 @@ class MainWindow(QMainWindow):
         self.comp_view.item_selection_toggled.connect(self._on_item_toggle_requested)
         self.workstation.addWidget(self.comp_view)
 
-        self.workstation.setSizes([240, 1200])
+        self.workstation.setSizes([260, 1180])
 
     def _init_statusbar(self):
         """极简底部状态与快捷键提示栏"""

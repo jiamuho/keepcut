@@ -6,8 +6,9 @@ from pathlib import Path
 import pytest
 from PySide6.QtWidgets import QApplication
 
-from core.data_models import ImageItem, BurstGroup
+from core.data_models import ImageItem, BurstGroup, FaceMetric
 from ui.main_window import MainWindow
+from ui.widgets.comparison_view import PhotoCardWidget, GroupComparisonWidget
 
 
 @pytest.fixture(scope="session")
@@ -89,10 +90,10 @@ def test_photo_card_widget_back_view_layout(qapp, tmp_path):
 
 
 def test_scenario_filter_widget(qapp):
-    """测试场景过滤水平分段胶囊：34px 紧凑一体化，徽章与切换正常"""
+    """测试场景过滤专业分类集：整行通栏列表，徽章与切换正常"""
     from ui.widgets.scenario_filter import ScenarioFilterWidget
     widget = ScenarioFilterWidget()
-    assert widget.height() == 34
+    assert widget.height() == 110
     assert widget.card_all.isChecked() is True
 
     # 验证徽章刷新
@@ -191,4 +192,62 @@ def test_cluster_tolerance_switcher_and_dynamic_reclustering(qapp, tmp_path):
     window._on_cluster_mode_changed("standard")
     assert len(window.groups) == 1
     assert window.groups[0].count == 4
+
+
+def test_modern_ui_redesign_components(qapp, tmp_path):
+    """测试现代商业级 UI 升级组件规范：宽幅卡片、中段评分仪表盘、零位移持久底栏、侧栏聚类控件"""
+    from PIL import Image
+    import numpy as np
+
+    # 1. 验证卡片宽幅与评分仪表盘
+    p = tmp_path / "CARD_TEST.jpg"
+    Image.fromarray(np.zeros((100, 100, 3), dtype=np.uint8)).save(p)
+    it = ImageItem(stem="CARD_TEST", jpg_path=p)
+    face = FaceMetric(
+        bbox=(10, 10, 50, 50),
+        landmarks=[(20, 20), (40, 20), (30, 30), (25, 40), (35, 40)],
+        sharpness=85.0,
+        eye_openness=0.88,
+        smile_score=0.45,
+        yaw=5.0
+    )
+    it.faces = [face]
+    it.final_score = 88.5
+
+    card = PhotoCardWidget(it, index=1)
+    # 卡片宽度扩充至 380px，支持 3~4 张横向对比
+    assert card.width() == 380
+    assert card.score_hud is not None
+    assert card.img_label.minimumHeight() >= 280
+    assert "85" in card.score_hud.bar_sharp.lbl_val.text()
+    assert "88%" in card.score_hud.bar_eye.lbl_val.text()
+
+    # 2. 验证 GroupComparisonWidget 持久化底栏在无论照片多寡时均维持固定高度 (Zero-CLS)
+    comp_view = GroupComparisonWidget()
+    assert comp_view.survey_dock.height() == 34
+
+    # 小容量组 (3张)
+    small_items = [ImageItem(stem=f"S_{i}", jpg_path=p) for i in range(3)]
+    small_group = BurstGroup(group_id="SMALL", items=small_items)
+    comp_view.load_group(small_group)
+    assert not comp_view.survey_dock.isHidden()
+    assert comp_view.survey_dock.height() == 34
+    assert comp_view.btn_prev_page.isHidden()
+    assert comp_view.btn_next_page.isHidden()
+
+    # 大容量组 (15张)
+    large_items = [ImageItem(stem=f"L_{i}", jpg_path=p) for i in range(15)]
+    large_group = BurstGroup(group_id="LARGE", items=large_items)
+    comp_view.load_group(large_group)
+    assert not comp_view.survey_dock.isHidden()
+    assert comp_view.survey_dock.height() == 34
+    assert not comp_view.btn_prev_page.isHidden()
+    assert not comp_view.btn_next_page.isHidden()
+
+    # 3. 验证主窗口侧边栏控件装配
+    window = MainWindow()
+    assert hasattr(window, "cluster_switcher")
+    assert hasattr(window, "scenario_filter")
+    assert window.scenario_filter.height() == 110
+
 
