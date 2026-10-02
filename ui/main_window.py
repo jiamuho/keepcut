@@ -548,8 +548,8 @@ class MainWindow(QMainWindow):
         total_selected = sum(1 for it in self.items if it.is_selected)
         total_vetoed = sum(1 for it in self.items if it.is_vetoed)
         self.badge_all.setText(f"全部: {len(self.items)}")
-        self.badge_selected.setText(f"★ 精选: {total_selected}")
-        self.badge_vetoed.setText(f"❌ 淘汰: {total_vetoed}")
+        self.badge_selected.setText(f"精选: {total_selected}")
+        self.badge_vetoed.setText(f"淘汰: {total_vetoed}")
         self.scenario_filter.update_counts(len(self.groups), total_selected, total_vetoed)
 
         if self.groups:
@@ -577,8 +577,8 @@ class MainWindow(QMainWindow):
         total_selected = sum(1 for it in items if it.is_selected)
         total_vetoed = sum(1 for it in items if it.is_vetoed)
         self.badge_all.setText(f"全部: {len(items)}")
-        self.badge_selected.setText(f"★ 精选: {total_selected}")
-        self.badge_vetoed.setText(f"❌ 淘汰: {total_vetoed}")
+        self.badge_selected.setText(f"精选: {total_selected}")
+        self.badge_vetoed.setText(f"淘汰: {total_vetoed}")
 
         # 刷新侧边栏场景过滤与连拍组
         self.scenario_filter.update_counts(len(groups), total_selected, total_vetoed)
@@ -669,8 +669,8 @@ class MainWindow(QMainWindow):
 
         total_selected = sum(1 for it in self.items if it.is_selected)
         total_vetoed = sum(1 for it in self.items if it.is_vetoed)
-        self.badge_selected.setText(f"★ 精选: {total_selected}")
-        self.badge_vetoed.setText(f"❌ 淘汰: {total_vetoed}")
+        self.badge_selected.setText(f"精选: {total_selected}")
+        self.badge_vetoed.setText(f"淘汰: {total_vetoed}")
         self.scenario_filter.update_counts(len(self.groups), total_selected, total_vetoed)
 
     def _on_dispatch(self):
