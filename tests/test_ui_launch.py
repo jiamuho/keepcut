@@ -310,3 +310,102 @@ def test_v2_2_ui_refinements_and_workflow_guards(qapp, tmp_path):
     assert "!" in window.scenario_filter.card_vetoed.lbl_title.text()
 
 
+def test_sorting_filtering_and_comparison_modes(qapp, tmp_path):
+    """测试三大排序策略 (时间/评分/精选淘汰优先)、状态过滤、升降序联动及 A/B 视图"""
+    from PIL import Image
+    import numpy as np
+    from datetime import datetime, timedelta
+    from ui.widgets.filter_sort_bar import FilterSortHeaderBar
+    from ui.widgets.comparison_view import GroupComparisonWidget
+    from core.data_models import ExifMetadata
+
+    # 1. 验证 FilterSortHeaderBar 控制栏控件及精选淘汰优先下方向按钮禁用联动
+    bar = FilterSortHeaderBar()
+    assert bar.cmb_sort.currentData() == "score"
+    assert bar.btn_direction.isEnabled() is True
+
+    # 切换至精选淘汰优先
+    idx_status = bar.cmb_sort.findData("status")
+    bar.cmb_sort.setCurrentIndex(idx_status)
+    assert bar.btn_direction.isEnabled() is False
+    assert "固定" in bar.btn_direction.text()
+
+    # 切换回时间排序
+    idx_time = bar.cmb_sort.findData("time")
+    bar.cmb_sort.setCurrentIndex(idx_time)
+    assert bar.btn_direction.isEnabled() is True
+
+    # 2. 构造 3 张具有典型时序、评分与状态特征的测试照片
+    t0 = datetime(2026, 5, 20, 10, 0, 0)
+    
+    p1 = tmp_path / "IT_1.jpg"
+    p2 = tmp_path / "IT_2.jpg"
+    p3 = tmp_path / "IT_3.jpg"
+    for p in [p1, p2, p3]:
+        Image.fromarray(np.zeros((100, 100, 3), dtype=np.uint8)).save(p)
+
+    it1 = ImageItem(stem="IT_1", jpg_path=p1, exif=ExifMetadata(capture_time=t0))
+    it1.final_score = 65.0
+    it1.is_vetoed = True
+    it1.veto_reason = "闭眼"
+
+    it2 = ImageItem(stem="IT_2", jpg_path=p2, exif=ExifMetadata(capture_time=t0 + timedelta(seconds=10)))
+    it2.final_score = 95.0
+    it2.is_selected = True
+
+    it3 = ImageItem(stem="IT_3", jpg_path=p3, exif=ExifMetadata(capture_time=t0 + timedelta(seconds=20)))
+    it3.final_score = 80.0
+    it3.is_selected = False
+    it3.is_vetoed = False
+
+    group = BurstGroup(group_id="GRP_SORT_TEST", items=[it1, it2, it3])
+    comp_view = GroupComparisonWidget()
+    comp_view.load_group(group)
+
+    # 3. 验证 AI 评分降序 (默认): it2 (95) -> it3 (80) -> it1 (65)
+    comp_view.apply_criteria({"sort_mode": "score", "ascending": False, "status": "all", "scope": "group"})
+    assert [c.item.stem for c in comp_view.cards] == ["IT_2", "IT_3", "IT_1"]
+    assert comp_view.cards[0].key_label.text() == "01"
+    assert comp_view.cards[1].key_label.text() == "02"
+    assert comp_view.cards[2].key_label.text() == "03"
+
+    # 4. 验证 AI 评分升序: it1 (65) -> it3 (80) -> it2 (95)
+    comp_view.apply_criteria({"sort_mode": "score", "ascending": True})
+    assert [c.item.stem for c in comp_view.cards] == ["IT_1", "IT_3", "IT_2"]
+
+    # 5. 验证拍摄时间升序: it1 -> it2 -> it3
+    comp_view.apply_criteria({"sort_mode": "time", "ascending": True})
+    assert [c.item.stem for c in comp_view.cards] == ["IT_1", "IT_2", "IT_3"]
+
+    # 6. 验证拍摄时间降序: it3 -> it2 -> it1
+    comp_view.apply_criteria({"sort_mode": "time", "ascending": False})
+    assert [c.item.stem for c in comp_view.cards] == ["IT_3", "IT_2", "IT_1"]
+
+    # 7. 验证精选淘汰优先: Tier 1 精选 (it2) -> Tier 2 淘汰 (it1) -> Tier 3 普通 (it3)
+    comp_view.apply_criteria({"sort_mode": "status"})
+    assert [c.item.stem for c in comp_view.cards] == ["IT_2", "IT_1", "IT_3"]
+
+    # 8. 验证状态过滤
+    comp_view.apply_criteria({"status": "selected"})
+    assert [c.item.stem for c in comp_view.cards] == ["IT_2"]
+
+    comp_view.apply_criteria({"status": "vetoed"})
+    assert [c.item.stem for c in comp_view.cards] == ["IT_1"]
+
+    comp_view.apply_criteria({"status": "unpicked"})
+    assert [c.item.stem for c in comp_view.cards] == ["IT_3"]
+
+    # 9. 验证 A/B 纠结二选一对比模式
+    comp_view.apply_criteria({"status": "all", "view_mode": "ab_compare"})
+    assert len(comp_view.cards) == 2
+    assert comp_view.cards[0].key_label.text() == "A 基准"
+    assert comp_view.cards[1].key_label.text() == "B 候选"
+
+    # 10. 验证动态快捷键触发映射
+    # 当前屏幕第一张卡片为 it2 (已精选)，触发快捷键 1 应当发出 IT_2 切换信号
+    toggled_stems = []
+    comp_view.item_selection_toggled.connect(toggled_stems.append)
+    comp_view.trigger_shortcut(1)
+    assert toggled_stems == ["IT_2"]
+
+

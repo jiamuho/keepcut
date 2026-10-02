@@ -103,8 +103,8 @@ class PhotoCardWidget(QFrame):
         top_bar.setSpacing(6)
 
         # 序列号 (核心主导认知锚点：微键帽高明度纯白，明确对应键盘数字快捷键)
-        key_label = QLabel(f"{self.index:02d}")
-        key_label.setStyleSheet("""
+        self.key_label = QLabel(f"{self.index:02d}")
+        self.key_label.setStyleSheet("""
             color: #ffffff;
             font-size: 11px;
             font-weight: 700;
@@ -113,7 +113,7 @@ class PhotoCardWidget(QFrame):
             border-radius: 3px;
             padding: 1px 5px;
         """)
-        top_bar.addWidget(key_label)
+        top_bar.addWidget(self.key_label)
 
         # 纯净文件名 (次级资产信息，沉稳中性灰，杜绝代码下标感)
         raw_tag = f" <font color='#52525b'>({self.item.raw_path.suffix.upper()[1:]})</font>" if self.item.raw_path else ""
@@ -401,13 +401,22 @@ class PhotoCardWidget(QFrame):
 
 
 class GroupComparisonWidget(QWidget):
-    """当前组全景平铺对比区域 (支持连拍组直接平铺与固定底栏流式分页，零布局位移)"""
+    """当前组全景平铺对比区域 (支持三大排序方案、自适应并排对比、A/B二选一与流式分页)"""
     item_selection_toggled = Signal(str)
+    viewport_info_changed = Signal(str)
     PAGE_SIZE: int = 10
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.current_group: Optional[BurstGroup] = None
+        self.all_items: List[ImageItem] = []
+        self._criteria: dict = {
+            "scope": "group",
+            "status": "all",
+            "sort_mode": "score",
+            "ascending": False,
+            "view_mode": "adaptive"
+        }
         self.cards: List[PhotoCardWidget] = []
         self._page_index: int = 0
         self._init_ui()
@@ -484,13 +493,73 @@ class GroupComparisonWidget(QWidget):
 
         main_layout.addWidget(self.survey_dock)
 
+    def set_all_items(self, items: List[ImageItem]):
+        """缓存项目全部照片，供全局相册模式筛选排序使用"""
+        self.all_items = list(items)
+        if self._criteria.get("scope") == "all":
+            self._page_index = 0
+            self._render_current_page()
+
+    def apply_criteria(self, criteria: dict):
+        """应用顶部工具栏传递的范围、状态、排序与视图配置"""
+        self._criteria.update(criteria)
+        self._page_index = 0
+        self._render_current_page()
+
     def load_group(self, group: Optional[BurstGroup]):
         self.current_group = group
         self._page_index = 0
         self._render_current_page()
 
+    def _get_display_items(self) -> List[ImageItem]:
+        """按范围筛选、状态过滤、三大排序策略提纯待展示照片"""
+        if self._criteria.get("scope") == "all":
+            items = list(self.all_items)
+        else:
+            items = list(self.current_group.items) if self.current_group else []
+
+        if not items:
+            return []
+
+        # 1. 状态过滤
+        st = self._criteria.get("status", "all")
+        if st == "selected":
+            items = [it for it in items if it.is_selected]
+        elif st == "vetoed":
+            items = [it for it in items if it.is_vetoed]
+        elif st == "unpicked":
+            items = [it for it in items if (not it.is_selected and not it.is_vetoed)]
+
+        # 2. 排序策略
+        mode = self._criteria.get("sort_mode", "score")
+        asc = self._criteria.get("ascending", False)
+
+        if mode == "time":
+            def get_time_key(it: ImageItem):
+                t = it.exif.capture_time if (it.exif and it.exif.capture_time) else None
+                mtime = it.jpg_path.stat().st_mtime if it.jpg_path.exists() else 0
+                return (t is not None, t, mtime, it.stem)
+            items.sort(key=get_time_key, reverse=not asc)
+
+        elif mode == "score":
+            items.sort(key=lambda it: it.final_score, reverse=not asc)
+
+        elif mode == "status":
+            # 精选排第一 (0), 淘汰排第二 (1), 其他普通照片排最后 (2); 梯队内部按 final_score 降序
+            def get_status_key(it: ImageItem):
+                if it.is_selected:
+                    tier = 0
+                elif it.is_vetoed:
+                    tier = 1
+                else:
+                    tier = 2
+                return (tier, -it.final_score, it.stem)
+            items.sort(key=get_status_key)
+
+        return items
+
     def _render_current_page(self):
-        """渲染当前分页卡片，底部栏固定高度维持零跳跃"""
+        """渲染当前分页卡片，支持自适应多图并排、A/B二选一、人脸特写"""
         self.cards.clear()
 
         while self.h_layout.count():
@@ -499,43 +568,89 @@ class GroupComparisonWidget(QWidget):
             if w:
                 w.deleteLater()
 
-        if not self.current_group or not self.current_group.items:
-            self.lbl_page_info.setText("当前无照片")
+        items = self._get_display_items()
+        total_items = len(items)
+
+        if total_items == 0:
+            msg = "当前筛选条件下无照片"
+            self.lbl_page_info.setText(msg)
             self.btn_prev_page.setEnabled(False)
             self.btn_next_page.setEnabled(False)
             self.btn_prev_page.hide()
             self.btn_next_page.hide()
+            self.viewport_info_changed.emit(msg)
             return
 
-        total_items = len(self.current_group.items)
-        if total_items <= self.PAGE_SIZE:
+        view_mode = self._criteria.get("view_mode", "adaptive")
+
+        if view_mode == "ab_compare":
+            # A/B 纠结二选一对比模式
             self.btn_prev_page.hide()
             self.btn_next_page.hide()
-            self.lbl_page_info.setText(f"共 {total_items} 张照片  •  全部已载入视口  •  按 [1~{min(9, total_items)}] 切换精选")
-            items_to_render = self.current_group.items
+            ref_item = next((it for it in items if it.is_selected), items[0])
+            candidates = [it for it in items if it.stem != ref_item.stem]
+            cand_item = candidates[0] if candidates else ref_item
+            items_to_render = [ref_item, cand_item] if cand_item != ref_item else [ref_item]
+            page_text = "A/B 纠结对比  •  左: 基准  右: 候选"
+            self.lbl_page_info.setText(page_text)
+            self.viewport_info_changed.emit(page_text)
         else:
-            self.btn_prev_page.show()
-            self.btn_next_page.show()
-            total_pages = (total_items + self.PAGE_SIZE - 1) // self.PAGE_SIZE
+            page_size = self.PAGE_SIZE
+            total_pages = (total_items + page_size - 1) // page_size
             self._page_index = max(0, min(self._page_index, total_pages - 1))
-            start_idx = self._page_index * self.PAGE_SIZE
-            end_idx = min(total_items, start_idx + self.PAGE_SIZE)
-            items_to_render = self.current_group.items[start_idx:end_idx]
+            start_idx = self._page_index * page_size
+            end_idx = min(total_items, start_idx + page_size)
+            items_to_render = items[start_idx:end_idx]
 
-            self.lbl_page_info.setText(
-                f"第 {self._page_index + 1} / {total_pages} 页  •  显示 {start_idx + 1}~{end_idx} 张 (共 {total_items} 张)"
-            )
-            self.btn_prev_page.setEnabled(self._page_index > 0)
-            self.btn_next_page.setEnabled(self._page_index < total_pages - 1)
+            if total_items <= page_size:
+                self.btn_prev_page.hide()
+                self.btn_next_page.hide()
+                page_text = f"共 {total_items} 张照片  •  全部已载入视口  •  按 [1~{min(9, total_items)}] 切换精选"
+            else:
+                self.btn_prev_page.show()
+                self.btn_next_page.show()
+                self.btn_prev_page.setEnabled(self._page_index > 0)
+                self.btn_next_page.setEnabled(self._page_index < total_pages - 1)
+                page_text = f"第 {self._page_index + 1} / {total_pages} 页  •  显示 {start_idx + 1}~{end_idx} 张 (共 {total_items} 张)"
+
+            self.lbl_page_info.setText(page_text)
+            self.viewport_info_changed.emit(page_text)
+
+        # 动态自适应计算卡片宽度：当当前页展示 2~4 张时平分屏幕，大于 4 张时维持标准 380px 卡片
+        cnt = len(items_to_render)
+        viewport_w = self.scroll.viewport().width()
+        adaptive_w = 380
+        if 0 < cnt <= 4 and viewport_w > 400:
+            avail_w = viewport_w - 24 - (cnt - 1) * 12
+            ideal_w = avail_w // cnt
+            adaptive_w = max(320, min(560, ideal_w))
 
         for offset, it in enumerate(items_to_render):
-            shortcut_num = (offset + 1) if offset < 9 else offset + 1
+            shortcut_num = offset + 1
             card = PhotoCardWidget(it, index=shortcut_num)
+            card.setFixedWidth(adaptive_w)
+            if view_mode == "ab_compare":
+                if offset == 0:
+                    card.key_label.setText("A 基准")
+                else:
+                    card.key_label.setText("B 候选")
             card.toggled.connect(self._on_item_toggled)
             self.h_layout.addWidget(card)
             self.cards.append(card)
 
         self.scroll.horizontalScrollBar().setValue(0)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.cards:
+            cnt = len(self.cards)
+            viewport_w = self.scroll.viewport().width()
+            if cnt > 0 and viewport_w > 400:
+                avail_w = viewport_w - 24 - (cnt - 1) * 12
+                ideal_w = avail_w // cnt
+                adaptive_w = max(320, min(560, ideal_w))
+                for card in self.cards:
+                    card.setFixedWidth(adaptive_w)
 
     def _on_prev_page(self):
         if self._page_index > 0:
@@ -543,11 +658,11 @@ class GroupComparisonWidget(QWidget):
             self._render_current_page()
 
     def _on_next_page(self):
-        if self.current_group:
-            total_pages = (len(self.current_group.items) + self.PAGE_SIZE - 1) // self.PAGE_SIZE
-            if self._page_index < total_pages - 1:
-                self._page_index += 1
-                self._render_current_page()
+        items = self._get_display_items()
+        total_pages = (len(items) + self.PAGE_SIZE - 1) // self.PAGE_SIZE
+        if self._page_index < total_pages - 1:
+            self._page_index += 1
+            self._render_current_page()
 
     def update_card_state(self, stem: str):
         for card in self.cards:
@@ -566,3 +681,4 @@ class GroupComparisonWidget(QWidget):
     def refresh_views(self):
         for c in self.cards:
             c.update_state_view()
+

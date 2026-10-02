@@ -420,6 +420,7 @@ class MainWindow(QMainWindow):
 
         # 1. 顶部筛选与排序控制栏 (36px 黄金工具栏规格，静候下一步具体功能设计)
         self.filter_sort_bar = FilterSortHeaderBar(parent=right_panel)
+        self.filter_sort_bar.criteria_changed.connect(self._on_criteria_changed)
         right_layout.addWidget(self.filter_sort_bar)
 
         # 2. 照片对比画布 (整体平移下移，占满剩余垂直空间)
@@ -451,6 +452,7 @@ class MainWindow(QMainWindow):
 
         self.lbl_viewport_info = QLabel("共 0 张照片  •  视口就绪")
         self.lbl_viewport_info.setStyleSheet("color: #71717a; font-size: 10px; font-weight: 400; border: none; background: transparent;")
+        self.comp_view.viewport_info_changed.connect(self.lbl_viewport_info.setText)
         status_bar.addWidget(self.lbl_viewport_info)
 
         spacer2 = QWidget()
@@ -623,6 +625,9 @@ class MainWindow(QMainWindow):
         total_raw = sum(1 for it in items if it.is_selected and it.raw_path)
         self.lbl_status.setText(f"已就绪 · 共 {len(groups)} 组")
         self.setup_view.set_has_analyzed_results(True)
+        self.comp_view.set_all_items(items)
+        if groups:
+            self.filter_sort_bar.set_counts(groups[0].count, len(items))
 
     @Slot(str)
     def _on_analysis_error(self, err_msg: str):
@@ -702,13 +707,25 @@ class MainWindow(QMainWindow):
             self.comp_view.load_group(self.active_group)
             self.lbl_viewport_info.setText(f"淘汰共 {len(vetoed_items)} 张照片  •  全部已载入视口")
 
+    def _on_criteria_changed(self, criteria: dict):
+        """响应顶部筛选排序控制栏的变动 (范围、状态、三大排序、视图模式)"""
+        self.comp_view.apply_criteria(criteria)
+        if criteria.get("scope") == "all":
+            self.lbl_status.setText(f"全局相册 ({len(self.items)} 张)")
+        else:
+            if self.active_group and self.groups:
+                try:
+                    curr_idx = self.groups.index(self.active_group) + 1
+                    self.lbl_status.setText(f"组 {curr_idx:02d} / {len(self.groups):02d}")
+                except ValueError:
+                    self.lbl_status.setText(f"组 01 / {len(self.groups):02d}")
+
     def _on_group_selected(self, row: int):
         if 0 <= row < len(self.groups):
             self.active_group = self.groups[row]
             self.comp_view.load_group(self.active_group)
             self.lbl_status.setText(f"组 {row + 1:02d} / {len(self.groups):02d}")
-            total_items = len(self.active_group.items)
-            self.lbl_viewport_info.setText(f"共 {total_items} 张照片  •  全部已载入视口")
+            self.filter_sort_bar.set_counts(self.active_group.count, len(self.items))
 
     def _on_item_toggle_requested(self, stem: str):
         """用户点击或按快捷键切换精选状态 (原地极速响应，0ms 卡顿)"""
