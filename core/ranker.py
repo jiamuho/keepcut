@@ -184,6 +184,29 @@ class PhotoRanker:
             w.get("lighting", w.get("aesthetic", 0.15)) * lighting_score
         )
 
+        # 多人合影联合评分修正：综合所有前景人脸的眼神与表情状态
+        if getattr(item, "is_group_photo", False) and item.faces:
+            secondary_faces = [f for f in item.faces if f is not face and not f.is_back_view]
+            if secondary_faces:
+                sec_scores = []
+                for sf in secondary_faces:
+                    s_eye = self._compute_eye_openness_score(sf.eye_openness, sf.is_smiling_eye)
+                    s_nat = getattr(sf, "expression_naturalness", 0.5)
+                    s_smile = sf.smile_score
+                    if sf.is_smiling_eye:
+                        s_expr = min(100.0, max(88.0, s_smile * 100.0 + 10.0))
+                    elif s_smile >= 0.40:
+                        s_expr = min(100.0, s_smile * 100.0 + s_nat * 10.0)
+                    elif s_nat >= 0.45:
+                        s_expr = float(50.0 + s_nat * 35.0)
+                    else:
+                        s_expr = float(max(10.0, s_nat * 80.0))
+                    sec_scores.append(0.60 * s_eye + 0.40 * s_expr)
+                # 合影整体分 = 主脸分 * 0.65 + min(副脸分) * 0.20 + mean(副脸分) * 0.15
+                min_sec = min(sec_scores)
+                mean_sec = sum(sec_scores) / len(sec_scores)
+                total_score = total_score * 0.65 + min_sec * 0.20 + mean_sec * 0.15
+
         item.final_score = round(float(total_score), 1)
         return item.final_score
 

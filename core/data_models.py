@@ -60,6 +60,7 @@ class ImageItem:
     faces: List[FaceMetric] = field(default_factory=list)
     primary_face: Optional[FaceMetric] = None
     is_back_view: bool = False  # 是否为氛围背影/未检出正脸氛围照
+    is_group_photo: bool = False  # 是否为多人合影 (≥2张有效前景人脸)
     
     # 全局美学与综合评分
     global_sharpness: float = 0.0  # 全图拉普拉斯方差清晰度

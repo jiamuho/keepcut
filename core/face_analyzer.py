@@ -206,6 +206,14 @@ class FaceAnalyzer:
         if primary.is_back_view:
             item.is_back_view = True
 
+        # 3b. 多人合影检测与联合面部质检
+        # 当检测到 ≥2 张有效前景人脸时，标记为合影并对所有人脸做质检
+        foreground_faces = [f for f in candidate_pool if not f.is_back_view and f is not primary]
+        if foreground_faces and not primary.is_back_view:
+            item.is_group_photo = True
+            for sec_face in foreground_faces:
+                self._evaluate_face_details(img, sec_face)
+
         # 4. 双层漏斗硬门槛检票：清晰度为物理基石，优先判定焦点；背影人像豁免闭眼淘汰，仅检验主体焦点
         if not primary.is_back_view:
             if primary.is_defocused:
@@ -218,6 +226,18 @@ class FaceAnalyzer:
             if primary.is_defocused:
                 item.is_vetoed = True
                 item.veto_reason = "发丝脱焦"
+
+        # 4b. 合影联合否决：任一前景人脸闭眼/脱焦 → 整张照片被否决
+        if item.is_group_photo and not item.is_vetoed:
+            for sec_face in foreground_faces:
+                if sec_face.is_defocused:
+                    item.is_vetoed = True
+                    item.veto_reason = "合影成员脱焦"
+                    break
+                if sec_face.is_blinking and not sec_face.is_smiling_eye:
+                    item.is_vetoed = True
+                    item.veto_reason = "合影成员闭眼"
+                    break
 
         self._cache_image_buffers(item, img)
         return item

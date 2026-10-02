@@ -527,3 +527,52 @@ def test_noise_resilient_sharpness_static():
     # (原始 Laplacian 下噪点方差会虚高数倍，预滤波后差距被压缩)
     raw_noisy = float(cv2.Laplacian(noisy, cv2.CV_64F).var())
     assert noise_var < raw_noisy  # 预滤波确实压制了噪点
+
+
+def test_group_photo_joint_veto_and_scoring():
+    """测试多人合影联合评判：任一成员闭眼否决整张，全员优秀的合影得高分"""
+    ranker = PhotoRanker(default_keep_count=1)
+
+    # 1. 全员优秀的合影 (主脸 + 1位副脸均睁眼微笑)
+    item_good = ImageItem(stem="GROUP_GOOD", jpg_path=Path("GROUP_GOOD.JPG"))
+    item_good.is_group_photo = True
+    face_main = FaceMetric(
+        sharpness=120.0, eye_openness=0.90, is_blinking=False,
+        smile_score=0.80, expression_naturalness=0.85,
+        yaw=10.0, pitch=0.0
+    )
+    face_sec = FaceMetric(
+        sharpness=100.0, eye_openness=0.85, is_blinking=False,
+        smile_score=0.70, expression_naturalness=0.80,
+        yaw=5.0, pitch=0.0
+    )
+    item_good.primary_face = face_main
+    item_good.faces = [face_main, face_sec]
+
+    # 2. 副脸闭眼的合影 (主脸完美，但副脸闭眼 → 应被否决)
+    item_blink = ImageItem(stem="GROUP_BLINK", jpg_path=Path("GROUP_BLINK.JPG"))
+    item_blink.is_group_photo = True
+    item_blink.is_vetoed = True
+    item_blink.veto_reason = "合影成员闭眼"
+    face_main2 = FaceMetric(
+        sharpness=120.0, eye_openness=0.90, is_blinking=False,
+        smile_score=0.80, yaw=10.0
+    )
+    face_sec_blink = FaceMetric(
+        sharpness=100.0, eye_openness=0.15, is_blinking=True,
+        smile_score=0.10, yaw=5.0
+    )
+    item_blink.primary_face = face_main2
+    item_blink.faces = [face_main2, face_sec_blink]
+
+    group = BurstGroup(group_id="G_GROUP", items=[item_good, item_blink])
+    ranker.rank_group(group, keep_count=1)
+
+    # 闭眼合影应被否决，得分为 0
+    assert item_blink.final_score == 0.0
+    assert item_blink.is_selected is False
+
+    # 全员优秀的合影应得高分且被精选
+    assert item_good.final_score > 60.0
+    assert item_good.is_selected is True
+    assert group.best_item.stem == "GROUP_GOOD"
