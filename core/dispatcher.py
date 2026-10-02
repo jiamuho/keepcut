@@ -106,7 +106,7 @@ class PhotoDispatcher:
                 manifest_entries.append(manifest_entry)
 
         # 3. 写入撤销清单 (Undo Manifest)，保障数据安全
-        manifest_path = dest_dir / ".glint_undo_manifest.json"
+        manifest_path = dest_dir / ".keepcut_undo_manifest.json"
         manifest_data = {
             "created_at": datetime.now().isoformat(),
             "mode": mode.value,
@@ -125,7 +125,10 @@ class PhotoDispatcher:
         一键撤回分流：依据清单文件将所有移入 _精选 的 JPG 与 RAW 文件原路还原。
         """
         target_path = Path(dest_dir)
-        manifest_path = target_path / ".glint_undo_manifest.json"
+        manifest_path = target_path / ".keepcut_undo_manifest.json"
+        if not manifest_path.exists():
+            # 兼容旧版本清单文件
+            manifest_path = target_path / ".glint_undo_manifest.json"
         if not manifest_path.exists():
             raise FileNotFoundError(f"未找到归档撤销清单: {manifest_path}")
 

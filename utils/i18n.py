@@ -23,8 +23,8 @@ def detect_system_language() -> str:
 TRANSLATIONS: Dict[str, Dict[str, str]] = {
     # App
     "app.title": {
-        "zh": "眸选 (Glint) - 专业人像连拍智能选片系统",
-        "en": "Glint - Professional AI Photo Culling Studio"
+        "zh": "KeepCut (定格) - 专业人像连拍智能选片系统",
+        "en": "KeepCut - Professional AI Photo Culling Studio"
     },
     # Top bar
     "topbar.open_album": {"zh": "打开相册", "en": "Open Folder"},
@@ -176,8 +176,8 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
     "pref.lang_zh": {"zh": "中文 (简体)", "en": "中文 (简体)"},
     "pref.lang_en": {"zh": "English (US)", "en": "English (US)"},
     "pref.lang_tip": {"zh": "语言即时生效并自动记忆保存。", "en": "Changes apply immediately and persist automatically."},
-    "pref.about_group_title": {"zh": "关于软件", "en": "About Glint"},
-    "pref.app_info": {"zh": "眸选 (Glint) v1.0.0", "en": "Glint Photo Selector v1.0.0"},
+    "pref.about_group_title": {"zh": "关于软件", "en": "About KeepCut"},
+    "pref.app_info": {"zh": "KeepCut (定格) v1.0.0", "en": "KeepCut v1.0.0"},
     "pref.author_label": {"zh": "作者", "en": "Author"},
     "pref.author_val": {"zh": "jiamu", "en": "jiamu"},
     "pref.email_label": {"zh": "邮箱", "en": "Email"},
@@ -193,12 +193,12 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
     # Criteria content
     "criteria.title": {"zh": "行业级人像黄金初选准则", "en": "Studio Portrait AI Culling Standards"},
     "criteria.content": {
-        "zh": "「眸选」采用出厂固化的专业人像摄影评估模型，严苛保障底线品质，零黑盒漂移：\n\n"
+        "zh": "「KeepCut」采用出厂固化的专业人像摄影评估模型，严苛保障底线品质，零黑盒漂移：\n\n"
               "• 严苛硬指标淘汰：优先自动剔除闭眼、半闭眼以及焦点脱焦模糊废片；\n"
               "• 眼神光与微表情：优先精选杜氏笑眼、眼神光充足且神态舒展生动的瞬间；\n"
               "• 黄金立体视角：优先推荐 10°~30° 秀出下颌轮廓与侧光质感的微侧人像；\n"
               "• 稳定与确定性：标准出厂固化，绝不在后台暗中篡改规则，保障选片结果可预测。",
-        "en": "Glint runs on deterministic studio portrait evaluation standards with zero black-box drift:\n\n"
+        "en": "KeepCut runs on deterministic studio portrait evaluation standards with zero black-box drift:\n\n"
               "• Strict Veto Gate: Automatically rejects blinks, half-blinks, and soft defocus blur;\n"
               "• Catchlight & Smile: Prioritizes Duchenne smiling eyes, vibrant catchlight, and expressive moods;\n"
               "• Hero Angle: Recommends 10°~30° 3/4 profiles showcasing jawline definition and Rembrandt side-lighting;\n"
@@ -240,7 +240,12 @@ class _I18nHub(QObject):
 
     def __init__(self):
         super().__init__()
-        self._config_file = Path.home() / ".glint" / "app_settings.json"
+        new_cfg = Path.home() / ".keepcut" / "app_settings.json"
+        old_cfg = Path.home() / ".glint" / "app_settings.json"
+        if not new_cfg.exists() and old_cfg.exists():
+            self._config_file = old_cfg
+        else:
+            self._config_file = new_cfg
         self._language: str = detect_system_language()
         self._export_jpg: bool = True
         self._export_raw: bool = True

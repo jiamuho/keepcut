@@ -36,7 +36,12 @@ class PreferenceLearner:
 
     def __init__(self, profile_path: Optional[str | Path] = None):
         if profile_path is None:
-            profile_path = Path.home() / ".glint" / "user_profile.json"
+            new_path = Path.home() / ".keepcut" / "user_profile.json"
+            old_path = Path.home() / ".glint" / "user_profile.json"
+            if not new_path.exists() and old_path.exists():
+                profile_path = old_path
+            else:
+                profile_path = new_path
         self.profile_path = Path(profile_path)
         self.preference = self.load_preference()
 

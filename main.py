@@ -1,5 +1,5 @@
 """
-「眸选」 (Glint) - 专业人像连拍智能选片系统
+「KeepCut (定格)」 - 专业人像连拍智能选片系统
 应用程序启动入口
 """
 
@@ -49,9 +49,9 @@ def main():
     )
 
     app = QApplication(sys.argv)
-    app.setApplicationName("Glint")
-    app.setApplicationDisplayName("眸选 (Glint)")
-    app.setOrganizationName("GlintStudio")
+    app.setApplicationName("KeepCut")
+    app.setApplicationDisplayName("KeepCut (定格)")
+    app.setOrganizationName("KeepCutStudio")
 
     window = MainWindow()
     window.show()

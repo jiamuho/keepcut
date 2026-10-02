@@ -55,7 +55,7 @@ def test_dispatcher_move_and_undo():
         assert raw_2.exists()
 
         # 验证清单文件存在
-        manifest = dest_dir / ".glint_undo_manifest.json"
+        manifest = dest_dir / ".keepcut_undo_manifest.json"
         assert manifest.exists()
 
         # 执行一键撤销 (Undo)

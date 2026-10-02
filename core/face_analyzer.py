@@ -64,7 +64,7 @@ class FaceAnalyzer:
                 try:
                     str(self.model_path).encode("ascii")
                 except UnicodeEncodeError:
-                    temp_dir = Path(tempfile.gettempdir()) / "glint_models"
+                    temp_dir = Path(tempfile.gettempdir()) / "keepcut_models"
                     temp_dir.mkdir(parents=True, exist_ok=True)
                     safe_temp_file = temp_dir / self.model_path.name
                     if not safe_temp_file.exists() or safe_temp_file.stat().st_size != self.model_path.stat().st_size:

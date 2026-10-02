@@ -36,7 +36,7 @@ class _LangRadioProxy:
 
 
 class PreferencesDialog(QDialog):
-    """「眸选」 偏好与系统设置对话框 (单页紧凑克制高级暗黑美学架构)"""
+    """「KeepCut (定格)」 偏好与系统设置对话框 (单页紧凑克制高级暗黑美学架构)"""
 
     def __init__(self, learner: Optional[PreferenceLearner] = None, parent=None):
         super().__init__(parent)

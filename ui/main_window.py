@@ -1,5 +1,5 @@
 """
-「眸选」 (Glint) 主窗口框架 - 商业级工作台重构版 (Commercial-Grade Architecture)
+「KeepCut (定格)」 主窗口框架 - 商业级工作台重构版 (Commercial-Grade Architecture)
 对标 Aftershoot / Narrative Select 摄影工作流规范：
 1. 彻底解决生命周期混乱：未分析前只停留在极简配置页，绝不提前生成伪组或展示 0 分卡片；
 2. 彻底对齐人脸特写与全景大图：单列卡片内纵向 1:1 耦合，视线绝不跳跃；
@@ -123,11 +123,11 @@ class AnalysisWorker(QThread):
 
 
 class PreferenceDialog(QDialog):
-    """「眸选」智能选片准则与质检说明 (透明、可预测、无黑盒)"""
+    """「KeepCut (定格)」智能选片准则与质检说明 (透明、可预测、无黑盒)"""
     def __init__(self, learner: Optional[PreferenceLearner] = None, parent=None):
         super().__init__(parent)
         self.learner = learner
-        self.setWindowTitle("「眸选」 智能选片准则说明")
+        self.setWindowTitle("「KeepCut」 智能选片准则说明")
         self.setFixedSize(380, 260)
         self._init_ui()
 
@@ -141,7 +141,7 @@ class PreferenceDialog(QDialog):
         layout.addWidget(title)
 
         desc = QLabel(
-            "「眸选」采用出厂固化的专业人像摄影评估模型，严苛保障底线品质，零黑盒漂移：\n\n"
+            "「KeepCut」采用出厂固化的专业人像摄影评估模型，严苛保障底线品质，零黑盒漂移：\n\n"
             "• 严苛硬指标淘汰：优先自动剔除闭眼、半闭眼以及焦点脱焦模糊废片；\n"
             "• 眼神光与微表情：优先精选杜氏笑眼、眼神光充足且神态舒展生动的瞬间；\n"
             "• 黄金立体视角：优先推荐 10°~30° 秀出下颌轮廓与侧光质感的微侧人像；\n"
@@ -175,11 +175,11 @@ class PreferenceDialog(QDialog):
 
 
 class MainWindow(QMainWindow):
-    """「眸选」 (Glint) 商业级极简主窗口"""
+    """「KeepCut (定格)」 商业级极简主窗口"""
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("眸选 (Glint) - 专业人像连拍智能选片系统")
+        self.setWindowTitle("KeepCut (定格) - 专业人像连拍智能选片系统")
         self.resize(1440, 920)
         self.setAcceptDrops(True)
 

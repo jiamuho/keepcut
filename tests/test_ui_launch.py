@@ -24,7 +24,7 @@ def qapp():
 def test_main_window_instantiation(qapp):
     """测试主窗口与各子控件正常初始化无崩溃"""
     window = MainWindow()
-    assert window.windowTitle().startswith("眸选 (Glint)")
+    assert window.windowTitle().startswith("KeepCut")
     assert window.group_list is not None
     assert window.comp_view is not None
     assert window.btn_dispatch.isEnabled() is False  # 初始未分析时分流按钮禁用
@@ -893,12 +893,15 @@ def test_clean_startup_without_console_window():
     assert "pythonw.exe" in bat_content
     assert "exit /b 0" in bat_content
 
-    # 3. 验证 启动眸选.vbs 纯净启动脚本存在且配置正确
-    vbs_path = Path("启动眸选.vbs")
+    # 3. 验证 启动KeepCut.vbs 纯净启动脚本存在且配置正确
+    vbs_path = Path("启动KeepCut.vbs")
     assert vbs_path.exists()
     vbs_content = vbs_path.read_text(encoding="utf-8", errors="ignore")
     assert "pythonw.exe" in vbs_content
     assert "WScript.Shell" in vbs_content
+
+    # 兼容老版启动脚本
+    assert Path("启动眸选.vbs").exists()
 
     # 4. 验证 main.pyw 入口有效
     pyw_path = Path("main.pyw")
@@ -979,7 +982,7 @@ def test_culling_criteria_dialog(qapp):
     """测试智能选片准则与质检说明对话框（透明无黑盒漂移）"""
     from ui.main_window import PreferenceDialog
     dialog = PreferenceDialog()
-    assert dialog.windowTitle() == "「眸选」 智能选片准则说明"
+    assert dialog.windowTitle() == "「KeepCut」 智能选片准则说明"
     assert dialog.width() == 380
     assert dialog.height() == 260
     # 验证含有零黑盒漂移的专业摄影说明
