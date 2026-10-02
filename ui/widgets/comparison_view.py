@@ -166,9 +166,9 @@ class PhotoCardWidget(QFrame):
         bottom_bar.setContentsMargins(2, 0, 2, 0)
         bottom_bar.setSpacing(6)
 
-        raw_info = f"RAW 配对: {self.item.raw_path.suffix.upper()[1:]}" if self.item.raw_path else "JPG 格式"
+        raw_info = f"RAW+{self.item.raw_path.suffix.upper()[1:]}" if self.item.raw_path else "JPG"
         self.lbl_score_summary = QLabel(raw_info)
-        self.lbl_score_summary.setStyleSheet("font-size: 11px; color: #52525b; border: none; background: transparent;")
+        self.lbl_score_summary.setStyleSheet("font-size: 10px; font-weight: 600; color: #52525b; border: none; background: transparent;")
         bottom_bar.addWidget(self.lbl_score_summary)
 
         bottom_bar.addStretch()
@@ -344,25 +344,26 @@ class PhotoCardWidget(QFrame):
                 }
             """)
         elif self.item.is_vetoed:
-            self.badge_label.setText(f"<font color='#f87171'>✕ {self.item.veto_reason}</font>")
+            self.badge_label.setText(f"<font color='#fde047'><b>!</b> {self.item.veto_reason}</font>")
             self.toggle_btn.setText("改选保留")
             self.toggle_btn.setStyleSheet("""
                 QPushButton {
-                    background-color: #1c181a;
-                    color: #e4e4e7;
-                    border: 1px solid #382428;
+                    background-color: #1a1916;
+                    color: #fef08a;
+                    border: 1px solid #3d3522;
                     border-radius: 3px;
                     padding: 2px 8px;
                     font-size: 11px;
                 }
                 QPushButton:hover {
-                    background-color: #261e21;
+                    background-color: #24221c;
+                    border-color: #5c4f30;
                 }
             """)
             self.setStyleSheet("""
                 #photo_card {
-                    background-color: #141315;
-                    border: 1px solid #281e20;
+                    background-color: #151416;
+                    border: 1px solid #29241c;
                     border-radius: 4px;
                 }
             """)

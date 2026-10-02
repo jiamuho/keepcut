@@ -12,7 +12,7 @@ import tempfile
 import time
 from pathlib import Path
 from typing import List, Optional, Dict
-from PySide6.QtCore import Qt, QThread, Signal, Slot
+from PySide6.QtCore import Qt, QThread, Signal, Slot, QSize
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QSplitter,
     QListWidget, QListWidgetItem, QPushButton, QLabel, QComboBox,
@@ -212,6 +212,7 @@ class MainWindow(QMainWindow):
         self.setup_view.browse_clicked.connect(self._on_browse_folder)
         self.setup_view.change_folder_clicked.connect(self._on_browse_folder)
         self.setup_view.start_analysis_clicked.connect(self._on_start_analysis)
+        self.setup_view.return_workstation_clicked.connect(self._on_return_to_workstation)
         self.stack.addWidget(self.setup_view)
 
         # 状态 1: 专业核审工作台
@@ -231,8 +232,10 @@ class MainWindow(QMainWindow):
         self.toolbar.setMovable(False)
         self.addToolBar(self.toolbar)
 
-        # 更换相册
-        self.btn_back_setup = QPushButton("← 更换相册")
+        # 打开新相册 (启动时未载入相册前默认隐藏，杜绝初值逻辑荒谬)
+        self.btn_back_setup = QPushButton("打开新相册")
+        self.btn_open_album = self.btn_back_setup
+        self.btn_back_setup.setVisible(False)
         self.btn_back_setup.setStyleSheet("""
             QPushButton {
                 background-color: #1a1a1f;
@@ -416,12 +419,13 @@ class MainWindow(QMainWindow):
         self.workstation.setSizes([250, 1190])
 
     def _init_statusbar(self):
-        """极简底部状态与快捷键提示栏"""
+        """极简静默底部栏 (高度22px，10px中性灰，大幅降低视觉存在感)"""
         status_bar = QStatusBar()
         status_bar.setSizeGripEnabled(False)
+        status_bar.setFixedHeight(22)
 
-        shortcuts = QLabel("⌨ 快捷键: [1~9] 设为精选  |  [↑/↓] 切换连拍组  |  [Ctrl+Z] 撤销  |  原片与RAW安全受保护")
-        shortcuts.setStyleSheet("color: #64748b; font-size: 11px; padding-left: 10px;")
+        shortcuts = QLabel("1~9 精选  •  ↑↓ 换组  •  Ctrl+Z 撤销")
+        shortcuts.setStyleSheet("color: #52525b; font-size: 10px; padding-left: 8px; border: none; background: transparent;")
         status_bar.addWidget(shortcuts)
 
         spacer = QWidget()
@@ -429,7 +433,7 @@ class MainWindow(QMainWindow):
         status_bar.addWidget(spacer, 1)
 
         self.lbl_status = QLabel("就绪")
-        self.lbl_status.setStyleSheet("color: #cbd5e1; font-size: 12px; padding-right: 12px;")
+        self.lbl_status.setStyleSheet("color: #52525b; font-size: 10px; padding-right: 8px; border: none; background: transparent;")
         status_bar.addPermanentWidget(self.lbl_status)
 
         self.setStatusBar(status_bar)
@@ -451,18 +455,20 @@ class MainWindow(QMainWindow):
         if folder:
             self._load_folder(Path(folder))
 
+    def _on_return_to_workstation(self):
+        """从配置页安全返回选片工作台 (0 数据丢失)"""
+        self.stack.setCurrentIndex(1)
+
     def _on_back_to_setup(self):
-        """返回相册配置页或打开新相册"""
-        if self.current_folder:
-            self.stack.setCurrentIndex(0)
-        else:
-            self._on_browse_folder()
+        """打开新相册 (直接弹出目录选择，若用户取消则原地留在工作台，杜绝卡死)"""
+        self._on_browse_folder()
 
     def _load_folder(self, folder: Path):
         """极速扫描目录，完成后展示就绪配置卡片"""
         ImageIO.clear_cache()
         self.current_folder = folder
-        self.lbl_album_title.setText(f"📁 {self.current_folder.name}")
+        self.btn_back_setup.setVisible(True)
+        self.lbl_album_title.setText(f"{self.current_folder.name}")
         self.lbl_status.setText("正在极速索引相册目录...")
         self.setup_view.set_analyzing(True, "正在扫描照片与配对 RAW 原片...", 10)
         self.stack.setCurrentIndex(0)
@@ -587,9 +593,8 @@ class MainWindow(QMainWindow):
             self.group_list.setCurrentRow(0)
 
         total_raw = sum(1 for it in items if it.is_selected and it.raw_path)
-        self.lbl_status.setText(
-            f"✅ 选片完毕！{len(groups)} 组连拍 | 推荐精选 {total_selected} 张 (含 {total_raw} 份配对RAW)"
-        )
+        self.lbl_status.setText(f"已就绪 · 共 {len(groups)} 组")
+        self.setup_view.set_has_analyzed_results(True)
 
     @Slot(str)
     def _on_analysis_error(self, err_msg: str):
@@ -597,15 +602,56 @@ class MainWindow(QMainWindow):
         QMessageBox.critical(self, "错误", err_msg)
         self.lbl_status.setText(f"处理失败: {err_msg}")
 
+    def _create_group_item_widget(self, group_idx: int, count: int, sel_cnt: int) -> QWidget:
+        """创建定宽四列像素级垂直对齐的连拍组行组件"""
+        widget = QWidget()
+        widget.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        widget.setStyleSheet("background: transparent;")
+        layout = QHBoxLayout(widget)
+        layout.setContentsMargins(6, 0, 8, 0)
+        layout.setSpacing(0)
+
+        lbl_name = QLabel(f"连拍组 {group_idx:02d}")
+        lbl_name.setFixedWidth(74)
+        lbl_name.setStyleSheet("color: #e4e4e7; font-size: 11px; font-weight: 500; background: transparent;")
+        layout.addWidget(lbl_name)
+
+        layout.addStretch()
+
+        lbl_cnt = QLabel(f"{count} 张")
+        lbl_cnt.setFixedWidth(42)
+        lbl_cnt.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        lbl_cnt.setStyleSheet("color: #71717a; font-size: 11px; background: transparent;")
+        layout.addWidget(lbl_cnt)
+
+        lbl_dot = QLabel("•")
+        lbl_dot.setFixedWidth(14)
+        lbl_dot.setAlignment(Qt.AlignCenter)
+        lbl_dot.setStyleSheet("color: #3f3f46; font-size: 9px; background: transparent;")
+        layout.addWidget(lbl_dot)
+
+        pick_str = f"★ {sel_cnt}" if sel_cnt > 0 else "无"
+        pick_color = "#fbbf24" if sel_cnt > 0 else "#fde047"
+        lbl_pick = QLabel(pick_str)
+        lbl_pick.setFixedWidth(36)
+        lbl_pick.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        lbl_pick.setStyleSheet(f"color: {pick_color}; font-size: 11px; font-weight: 500; background: transparent;")
+        layout.addWidget(lbl_pick)
+
+        return widget
+
     def _refresh_group_list(self):
-        """刷新侧边栏连拍组列表项 (三列工整对齐，明确区分照片总数与精选进度)"""
+        """刷新侧边栏连拍组列表项 (定宽四列对齐，未精选显示无)"""
         self.group_list.clear()
         for idx, g in enumerate(self.groups, start=1):
             sel_cnt = len(g.selected_items)
-            pick_tag = f"★ {sel_cnt}" if sel_cnt > 0 else "未精选"
-            item_text = f"连拍组 {idx:02d}      共 {g.count} 张    •    {pick_tag}"
+            pick_str = f"★ {sel_cnt}" if sel_cnt > 0 else "无"
+            item_text = f"连拍组 {idx:02d}    {g.count} 张    •    {pick_str}"
             lw_item = QListWidgetItem(item_text)
+            lw_item.setSizeHint(QSize(220, 28))
             self.group_list.addItem(lw_item)
+            row_widget = self._create_group_item_widget(idx, g.count, sel_cnt)
+            self.group_list.setItemWidget(lw_item, row_widget)
 
     def _on_filter_changed(self, row: int):
         """快速分类筛选"""
@@ -629,8 +675,7 @@ class MainWindow(QMainWindow):
         if 0 <= row < len(self.groups):
             self.active_group = self.groups[row]
             self.comp_view.load_group(self.active_group)
-            sel_cnt = len(self.active_group.selected_items)
-            self.lbl_status.setText(f"当前连拍组: 组 {row + 1} (共 {self.active_group.count} 张，已精选 {sel_cnt} 张)")
+            self.lbl_status.setText(f"组 {row + 1:02d} / {len(self.groups):02d}")
 
     def _on_item_toggle_requested(self, stem: str):
         """用户点击或按快捷键切换精选状态 (原地极速响应，0ms 卡顿)"""
@@ -664,10 +709,11 @@ class MainWindow(QMainWindow):
         curr_row = self.group_list.currentRow()
         if 0 <= curr_row < self.group_list.count():
             sel_cnt = len(self.active_group.selected_items)
-            pick_tag = f"★ {sel_cnt}" if sel_cnt > 0 else "未精选"
-            self.group_list.item(curr_row).setText(
-                f"连拍组 {curr_row + 1:02d}      共 {self.active_group.count} 张    •    {pick_tag}"
-            )
+            pick_str = f"★ {sel_cnt}" if sel_cnt > 0 else "无"
+            item = self.group_list.item(curr_row)
+            item.setText(f"连拍组 {curr_row + 1:02d}    {self.active_group.count} 张    •    {pick_str}")
+            row_widget = self._create_group_item_widget(curr_row + 1, self.active_group.count, sel_cnt)
+            self.group_list.setItemWidget(item, row_widget)
 
         total_selected = sum(1 for it in self.items if it.is_selected)
         total_vetoed = sum(1 for it in self.items if it.is_vetoed)

@@ -251,3 +251,49 @@ def test_modern_ui_redesign_components(qapp, tmp_path):
     assert window.scenario_filter.height() == 110
 
 
+def test_v2_2_ui_refinements_and_workflow_guards(qapp, tmp_path):
+    """验证 V2.2 视觉与工作流改进：低饱和度预警符、纯净格式、极简底栏、固定列宽及防呆相册切换"""
+    from PIL import Image
+    import numpy as np
+
+    # 1. 验证 Veto 提示符已改为淡黄色感叹号 (!)
+    p = tmp_path / "VETO_TEST.jpg"
+    Image.fromarray(np.zeros((100, 100, 3), dtype=np.uint8)).save(p)
+    it = ImageItem(stem="VETO_TEST", jpg_path=p)
+    it.is_vetoed = True
+    it.veto_reason = "闭眼"
+
+    card = PhotoCardWidget(it, index=1)
+    assert "!" in card.badge_label.text()
+    assert "#fde047" in card.badge_label.text()
+    assert "闭眼" in card.badge_label.text()
+    assert card.lbl_score_summary.text() == "JPG"
+
+    # 2. 验证 RAW 配对纯净格式显示
+    it_raw = ImageItem(stem="RAW_TEST", jpg_path=p, raw_path=tmp_path / "RAW_TEST.CR3")
+    card_raw = PhotoCardWidget(it_raw, index=2)
+    assert card_raw.lbl_score_summary.text() == "RAW+CR3"
+
+    # 3. 验证主窗口初始状态下工具栏【打开新相册】被隐藏，避免启动认知干扰
+    window = MainWindow()
+    assert window.btn_open_album.isHidden()
+    assert window.statusBar().maximumHeight() <= 24
+
+    # 4. 验证选片完成后，若进入配置页能通过【返回选片结果】安全返回工作台
+    window.setup_view.set_has_analyzed_results(True)
+    assert not window.setup_view.btn_return_workstation.isHidden()
+    window.setup_view.return_workstation_clicked.emit()
+    assert window.stack.currentIndex() == 1  # 成功回到工作台
+
+    # 5. 验证侧边栏固定宽度四列与未精选显示【无】
+    g_unpicked = BurstGroup(group_id="GRP_UNPICKED", items=[it])
+    window.groups = [g_unpicked]
+    window._refresh_group_list()
+    assert window.group_list.count() == 1
+    item_widget = window.group_list.itemWidget(window.group_list.item(0))
+    assert item_widget is not None
+    # 查找未精选标签
+    unpicked_lbl = item_widget.findChildren(object)[-1]  # 最后一个为 pick 状态标签
+    assert "无" in unpicked_lbl.text()
+
+

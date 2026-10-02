@@ -108,7 +108,7 @@ class FaceCardWidget(QFrame):
 
     def _update_badges(self):
         if self.item.is_vetoed:
-            self.status_label.setText(f"<font color='#a1a1aa'>✕ {self.item.veto_reason}</font>")
+            self.status_label.setText(f"<font color='#fde047'><b>!</b> {self.item.veto_reason}</font>")
         else:
             face = self.item.primary_face
             sharp_val = int(face.sharpness) if face else 0
@@ -122,11 +122,11 @@ class FaceCardWidget(QFrame):
     def _update_border(self):
         if self.item.is_selected:
             self.setStyleSheet(
-                "#face_card { background-color: #161820; border: 1.5px solid #3b82f6; border-radius: 4px; }"
+                "#face_card { background-color: #171922; border: 1.5px solid #475569; border-radius: 4px; }"
             )
         elif self.item.is_vetoed:
             self.setStyleSheet(
-                "#face_card { background-color: #141315; border: 1px solid #281e20; border-radius: 4px; }"
+                "#face_card { background-color: #151416; border: 1px solid #29241c; border-radius: 4px; }"
             )
         else:
             self.setStyleSheet(
