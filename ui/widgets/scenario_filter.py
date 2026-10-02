@@ -10,6 +10,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QButtonGroup
 )
+from utils.i18n import t
 
 
 class ScenarioCollectionItem(QPushButton):
@@ -26,16 +27,8 @@ class ScenarioCollectionItem(QPushButton):
 
         self.prefix_symbol = prefix_symbol
         self.raw_title = title
-        if prefix_symbol == "!":
-            prefix = "<font color='#fde047'><b>!</b></font> "
-        elif prefix_symbol == "★":
-            prefix = "<font color='#94a3b8'>★</font> "
-        elif prefix_symbol:
-            prefix = f"{prefix_symbol} "
-        else:
-            prefix = ""
-
-        self.lbl_title = QLabel(f"{prefix}{title}")
+        self.lbl_title = QLabel()
+        self.set_title(title)
         self.lbl_title.setStyleSheet("background: transparent; font-size: 12px; font-weight: 400; border: none; color: #a1a1aa;")
         layout.addWidget(self.lbl_title)
 
@@ -46,6 +39,18 @@ class ScenarioCollectionItem(QPushButton):
         layout.addWidget(self.badge)
 
         self._apply_style(False)
+
+    def set_title(self, title: str):
+        self.raw_title = title
+        if self.prefix_symbol == "!":
+            prefix = "<font color='#fde047'><b>!</b></font> "
+        elif self.prefix_symbol == "★":
+            prefix = "<font color='#94a3b8'>★</font> "
+        elif self.prefix_symbol:
+            prefix = f"{self.prefix_symbol} "
+        else:
+            prefix = ""
+        self.lbl_title.setText(f"{prefix}{title}")
 
     def set_badge_text(self, text: str):
         self.badge.setText(text)
@@ -89,6 +94,7 @@ class ScenarioFilterWidget(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setFixedHeight(110)
+        self._counts = (0, 0, 0)
         self._init_ui()
 
     def _init_ui(self):
@@ -99,9 +105,9 @@ class ScenarioFilterWidget(QWidget):
         self.btn_group = QButtonGroup(self)
         self.btn_group.setExclusive(True)
 
-        self.card_all = ScenarioCollectionItem("", "全部照片", self)
-        self.card_selected = ScenarioCollectionItem("★", "智能精选", self)
-        self.card_vetoed = ScenarioCollectionItem("!", "淘汰照片", self)
+        self.card_all = ScenarioCollectionItem("", t("sidebar.all_photos"), self)
+        self.card_selected = ScenarioCollectionItem("★", t("sidebar.ai_picks"), self)
+        self.card_vetoed = ScenarioCollectionItem("!", t("sidebar.rejects"), self)
 
         self.btn_group.addButton(self.card_all, 0)
         self.btn_group.addButton(self.card_selected, 1)
@@ -114,6 +120,13 @@ class ScenarioFilterWidget(QWidget):
         main_layout.addWidget(self.card_vetoed)
 
         self.card_all.setChecked(True)
+
+    def retranslate_ui(self):
+        """刷新侧边栏分类集语言"""
+        self.card_all.set_title(t("sidebar.all_photos"))
+        self.card_selected.set_title(t("sidebar.ai_picks"))
+        self.card_vetoed.set_title(t("sidebar.rejects"))
+        self.update_counts(*self._counts)
 
     def _on_button_clicked(self, btn_id: int):
         self.card_all._apply_style(btn_id == 0)
@@ -150,7 +163,8 @@ class ScenarioFilterWidget(QWidget):
             self.filter_changed.emit(row)
 
     def update_counts(self, groups_count: int, selected_count: int, vetoed_count: int):
-        self.card_all.set_badge_text(f"{groups_count} 组")
-        self.card_selected.set_badge_text(f"{selected_count} 张")
-        self.card_vetoed.set_badge_text(f"{vetoed_count} 张")
+        self._counts = (groups_count, selected_count, vetoed_count)
+        self.card_all.set_badge_text(t("sidebar.badge_groups", count=groups_count))
+        self.card_selected.set_badge_text(t("sidebar.badge_photos", count=selected_count))
+        self.card_vetoed.set_badge_text(t("sidebar.badge_photos", count=vetoed_count))
 

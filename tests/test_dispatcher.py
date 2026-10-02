@@ -69,3 +69,40 @@ def test_dispatcher_move_and_undo():
         assert not (dest_dir / "DSC01.jpg").exists()
         assert not (dest_dir / "DSC01.rw2").exists()
         assert not manifest.exists()
+
+
+def test_dispatcher_export_selective():
+    """测试独立控制导出 JPG、导出 RAW 或两者协同导出"""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        root = Path(tmpdir)
+        j1 = root / "P1.jpg"
+        r1 = root / "P1.rw2"
+        Image.new("RGB", (10, 10)).save(j1)
+        r1.write_bytes(b"RAW1")
+
+        item1 = ImageItem(stem="P1", jpg_path=j1, raw_path=r1, is_selected=True)
+
+        # 1. 仅导出 JPG (export_raw=False)
+        j_cnt, r_cnt, d1 = PhotoDispatcher.dispatch([item1], target_dir=root, export_jpg=True, export_raw=False, folder_name="_jpg_only")
+        assert j_cnt == 1
+        assert r_cnt == 0
+        assert (d1 / "P1.jpg").exists()
+        assert not (d1 / "P1.rw2").exists()
+        assert r1.exists()  # RAW 留在原地不动
+
+        # 还原
+        PhotoDispatcher.undo(d1)
+        assert j1.exists()
+
+        # 2. 仅导出 RAW (export_jpg=False)
+        j_cnt, r_cnt, d2 = PhotoDispatcher.dispatch([item1], target_dir=root, export_jpg=False, export_raw=True, folder_name="_raw_only")
+        assert j_cnt == 0
+        assert r_cnt == 1
+        assert (d2 / "P1.rw2").exists()
+        assert not (d2 / "P1.jpg").exists()
+        assert j1.exists()  # JPG 留在原地不动
+
+        # 还原
+        PhotoDispatcher.undo(d2)
+        assert r1.exists()
+

@@ -1033,3 +1033,130 @@ def test_retention_policy_and_cluster_and_icons(qapp):
     switcher.close()
     header_bar.close()
 
+
+def test_i18n_language_toggle(qapp):
+    """测试界面语言一键切换 (中英文无缝互转，符合顶级摄影工具本地化标准)"""
+    from utils.i18n import i18n, t
+    from ui.main_window import MainWindow
+
+    # 1. 确保以中文模式启动
+    i18n.language = "zh"
+    window = MainWindow()
+    assert window.btn_open_folder.text() == "打开相册"
+    assert window.btn_dispatch.text() == "导出精选"
+    assert window.setup_view.empty_title.text() == "拖拽照片文件夹至此"
+    assert window.setup_view.policy_cards[0].title_label.text() == "单张精选"
+    assert window.setup_view.policy_cards[1].title_label.text() == "优选双张"
+    assert window.setup_view.policy_cards[2].title_label.text() == "择优双选"
+    assert window.scenario_filter.card_selected.raw_title == "智能精选"
+    assert window.cluster_switcher.btn_cons.lbl_title.text() == "轻度去重"
+    assert window.cluster_switcher.btn_std.lbl_title.text() == "标准"
+    assert window.cluster_switcher.btn_agg.lbl_title.text() == "强力去重"
+
+    # 2. 切换至英文模式
+    i18n.language = "en"
+    assert window.btn_open_folder.text() == "Open Folder"
+    assert window.btn_dispatch.text() == "Export Picks"
+    assert window.setup_view.empty_title.text() == "Drag & Drop Photo Folder Here"
+    assert window.setup_view.policy_cards[0].title_label.text() == "Single Pick"
+    assert window.setup_view.policy_cards[1].title_label.text() == "Top 2 Picks"
+    assert window.setup_view.policy_cards[2].title_label.text() == "Smart Dual"
+    assert window.scenario_filter.card_all.raw_title == "All Photos"
+    assert window.scenario_filter.card_selected.raw_title == "AI Picks"
+    assert window.scenario_filter.card_vetoed.raw_title == "Rejects"
+    assert window.cluster_switcher.btn_cons.lbl_title.text() == "Mild"
+    assert window.cluster_switcher.btn_std.lbl_title.text() == "Standard"
+    assert window.cluster_switcher.btn_agg.lbl_title.text() == "Heavy"
+    assert window.filter_sort_bar.lbl_status.text() == "Status"
+    assert window.filter_sort_bar.cmb_status.itemText(0) == "All Photos"
+    assert window.filter_sort_bar.cmb_status.itemText(1) == "Picks Only ★"
+    assert window.filter_sort_bar.lbl_sort.text() == "Sort By"
+    assert window.filter_sort_bar.cmb_sort.itemText(0) == "AI Score"
+
+    # 3. 还原切回中文模式
+    i18n.language = "zh"
+    assert window.btn_open_folder.text() == "打开相册"
+    assert window.setup_view.policy_cards[0].title_label.text() == "单张精选"
+    assert window.cluster_switcher.btn_cons.lbl_title.text() == "轻度去重"
+    window.close()
+
+
+def test_preferences_dialog_export_and_language(qapp):
+    """测试偏好设置对话框：单页架构、JPG/RAW 导出控制、语言单选与防呆"""
+    from ui.dialogs.preferences_dialog import PreferencesDialog
+    from utils.i18n import i18n
+
+    dialog = PreferencesDialog()
+
+    # 默认导出全部勾选 (JPG + RAW)
+    assert dialog.chk_jpg.isChecked() is True
+    assert dialog.chk_raw.isChecked() is True
+
+    # 测试防呆逻辑：禁止取消全部导出格式，内联显示警告
+    dialog.chk_jpg.setChecked(False)
+    dialog.chk_raw.setChecked(False)
+    dialog._on_save()
+    assert len(dialog.lbl_warning.text()) > 0
+    assert (i18n.export_jpg or i18n.export_raw) is True
+
+    # 仅选 RAW 导出
+    dialog.chk_raw.setChecked(True)
+    dialog._on_save()
+    assert i18n.export_jpg is False
+    assert i18n.export_raw is True
+
+    # 恢复默认设置
+    i18n.update_export_settings(True, True)
+    dialog.close()
+
+
+def test_comparison_view_wheel_scroll(qapp):
+    """测试照片区域鼠标滚轮横向滚动与 A/B 切换"""
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtCore import QPoint, QPointF
+    from ui.widgets.comparison_view import GroupComparisonWidget
+    from core.data_models import ImageItem, BurstGroup
+
+    comp = GroupComparisonWidget()
+    # 模拟构建全景模式多张卡片
+    items = [
+        ImageItem(jpg_path=Path(f"test_{i}.jpg"), stem=f"test_{i}", final_score=80.0 + i)
+        for i in range(10)
+    ]
+    group = BurstGroup(group_id="G1", items=items)
+    comp.load_group(group)
+
+    # 1. 全景模式下测试滚轮映射至水平滚动条
+    bar = comp.scroll.horizontalScrollBar()
+    bar.setRange(0, 1000)
+    bar.setValue(200)
+
+    # 模拟向下滚轮 (delta_y = -120)
+    wheel_down = QWheelEvent(
+        QPointF(50, 50), QPointF(50, 50),
+        QPoint(0, 0), QPoint(0, -120),
+        Qt.NoButton, Qt.NoModifier, Qt.ScrollUpdate, False
+    )
+    comp.wheelEvent(wheel_down)
+    # 向下滚轮应向右推进滚动条 (数值增大)
+    assert bar.value() == 320
+
+    # 模拟向上滚轮 (delta_y = 120)
+    wheel_up = QWheelEvent(
+        QPointF(50, 50), QPointF(50, 50),
+        QPoint(0, 0), QPoint(0, 120),
+        Qt.NoButton, Qt.NoModifier, Qt.ScrollUpdate, False
+    )
+    comp.wheelEvent(wheel_up)
+    assert bar.value() == 200
+
+    # 2. A/B 裁决模式下测试滚轮切换候选照片
+    comp.apply_criteria({"view_mode": "ab_compare"})
+    curr_cand = comp._cand_index
+    comp.wheelEvent(wheel_down)
+    assert comp._cand_index == curr_cand + 1
+
+    comp.close()
+
+
+

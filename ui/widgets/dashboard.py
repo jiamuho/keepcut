@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from utils.image_io import ImageIO
 from ui.widgets.cluster_switcher import ClusterToleranceWidget
+from utils.i18n import t
 
 _ICONS_DIR = Path(__file__).resolve().parent.parent.parent / "assets" / "icons"
 
@@ -182,6 +183,11 @@ class PolicyOptionCard(QFrame):
                 border-radius: 3px;
             """)
 
+    def retranslate_ui(self, title: str, subtitle: str, tag: str):
+        self.title_label.setText(title)
+        self.sub_label.setText(subtitle)
+        self.tag_label.setText(tag)
+
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
             self.clicked.emit(self.index)
@@ -253,9 +259,9 @@ class ProjectSetupWidget(QWidget):
         card_layout.setContentsMargins(32, 24, 32, 24)
         card_layout.setSpacing(12)
 
-        # 1. 顶部相机图标底座 (48x48 微圆角暗底)
+        # 1. 顶部文件夹图标底座 (32x32 紧凑微圆角暗底，16px 矢量图标)
         icon_box = QFrame()
-        icon_box.setFixedSize(48, 48)
+        icon_box.setFixedSize(32, 32)
         icon_box.setStyleSheet("""
             background-color: #1c1c22;
             border: 1px solid #2a2a32;
@@ -266,7 +272,7 @@ class ProjectSetupWidget(QWidget):
         ib_layout.setAlignment(Qt.AlignCenter)
 
         icon_label = QLabel()
-        pix = QIcon(str(_ICONS_DIR / "folder_large.svg")).pixmap(24, 24)
+        pix = QIcon(str(_ICONS_DIR / "folder_large.svg")).pixmap(16, 16)
         icon_label.setPixmap(pix)
         icon_label.setStyleSheet("border: none; background: transparent;")
         icon_label.setAlignment(Qt.AlignCenter)
@@ -274,23 +280,23 @@ class ProjectSetupWidget(QWidget):
         card_layout.addWidget(icon_box, 0, Qt.AlignCenter)
 
         # 2. 标题与极简副标题 (去营销口号，聚焦纯粹功能)
-        title = QLabel("拖拽照片文件夹至此")
-        title.setStyleSheet("font-size: 15px; font-weight: 600; color: #f4f4f5;")
-        title.setAlignment(Qt.AlignCenter)
-        card_layout.addWidget(title)
+        self.empty_title = QLabel(t("setup.drop_title"))
+        self.empty_title.setStyleSheet("font-size: 15px; font-weight: 600; color: #f4f4f5;")
+        self.empty_title.setAlignment(Qt.AlignCenter)
+        card_layout.addWidget(self.empty_title)
 
-        subtitle = QLabel("支持 RAW 与 JPG 照片")
-        subtitle.setStyleSheet("font-size: 11px; color: #71717a;")
-        subtitle.setAlignment(Qt.AlignCenter)
-        card_layout.addWidget(subtitle)
+        self.empty_subtitle = QLabel(t("setup.drop_subtitle"))
+        self.empty_subtitle.setStyleSheet("font-size: 11px; color: #71717a;")
+        self.empty_subtitle.setAlignment(Qt.AlignCenter)
+        card_layout.addWidget(self.empty_subtitle)
 
         card_layout.addSpacing(4)
 
         # 3. 居中主行动按钮 (纯粹无 Emoji，规范文案：选择相册)
-        btn_browse = QPushButton("选择相册")
-        btn_browse.setFixedSize(140, 36)
-        btn_browse.setCursor(Qt.PointingHandCursor)
-        btn_browse.setStyleSheet("""
+        self.btn_empty_browse = QPushButton(t("topbar.open_album"))
+        self.btn_empty_browse.setFixedSize(140, 36)
+        self.btn_empty_browse.setCursor(Qt.PointingHandCursor)
+        self.btn_empty_browse.setStyleSheet("""
             QPushButton {
                 background-color: #20242e;
                 border: 1px solid #363e4f;
@@ -308,8 +314,8 @@ class ProjectSetupWidget(QWidget):
                 background-color: #171a22;
             }
         """)
-        btn_browse.clicked.connect(self.browse_clicked.emit)
-        card_layout.addWidget(btn_browse, 0, Qt.AlignCenter)
+        self.btn_empty_browse.clicked.connect(self.browse_clicked.emit)
+        card_layout.addWidget(self.btn_empty_browse, 0, Qt.AlignCenter)
 
         layout.addWidget(card)
         return page
@@ -369,8 +375,8 @@ class ProjectSetupWidget(QWidget):
         self.btn_return_workstation.clicked.connect(self.return_workstation_clicked.emit)
         info_bar.addWidget(self.btn_return_workstation)
 
-        btn_change = QPushButton("选择其他相册")
-        btn_change.setStyleSheet("""
+        self.btn_change = QPushButton(t("setup.select_other"))
+        self.btn_change.setStyleSheet("""
             QPushButton {
                 background: #1a1a1f;
                 border: 1px solid #28282e;
@@ -385,8 +391,8 @@ class ProjectSetupWidget(QWidget):
                 border-color: #3f3f46;
             }
         """)
-        btn_change.clicked.connect(self.change_folder_clicked.emit)
-        info_bar.addWidget(btn_change)
+        self.btn_change.clicked.connect(self.change_folder_clicked.emit)
+        info_bar.addWidget(self.btn_change)
         card_layout.addLayout(info_bar)
 
         self.lbl_folder_path = QLabel("")
@@ -398,7 +404,7 @@ class ProjectSetupWidget(QWidget):
         stats_box = QHBoxLayout()
         stats_box.setSpacing(10)
 
-        self.pill_jpg = QLabel("待选照片: 0 张")
+        self.pill_jpg = QLabel(t("setup.photos_count", count=0))
         self.pill_jpg.setStyleSheet("""
             background-color: #161619;
             color: #d4d4d8;
@@ -410,7 +416,7 @@ class ProjectSetupWidget(QWidget):
         """)
         stats_box.addWidget(self.pill_jpg)
 
-        self.pill_raw = QLabel("配对 RAW: 0 份")
+        self.pill_raw = QLabel(t("setup.matched_raws", count=0))
         self.pill_raw.setStyleSheet("""
             background-color: #161619;
             color: #a1a1aa;
@@ -424,29 +430,29 @@ class ProjectSetupWidget(QWidget):
         card_layout.addLayout(stats_box)
 
         # 4. 高辨识度分段卡片式每组保留策略
-        policy_header = QLabel("保留策略:")
-        policy_header.setStyleSheet("color: #a1a1aa; font-weight: 600; font-size: 12px; border: none; background: transparent;")
-        card_layout.addWidget(policy_header)
+        self.lbl_policy_header = QLabel(t("setup.policy_header"))
+        self.lbl_policy_header.setStyleSheet("color: #a1a1aa; font-weight: 600; font-size: 12px; border: none; background: transparent;")
+        card_layout.addWidget(self.lbl_policy_header)
 
         self.policy_cards: List[PolicyOptionCard] = []
 
         card_top1 = PolicyOptionCard(
             0,
-            "单张精选",
-            "每组仅保留最优 1 张",
-            "保留 1 张"
+            t("setup.policy_single_title"),
+            t("setup.policy_single_sub"),
+            t("setup.policy_single_tag")
         )
         card_top2 = PolicyOptionCard(
             1,
-            "优选双张",
-            "每组保留前 2 张备选",
-            "保留 2 张"
+            t("setup.policy_top2_title"),
+            t("setup.policy_top2_sub"),
+            t("setup.policy_top2_tag")
         )
         card_dynamic = PolicyOptionCard(
             2,
-            "择优双选",
-            "若前两张同样出色，自动同时保留",
-            "保留 1~2 张"
+            t("setup.policy_dynamic_title"),
+            t("setup.policy_dynamic_sub"),
+            t("setup.policy_dynamic_tag")
         )
 
         for c in [card_top1, card_top2, card_dynamic]:
@@ -459,9 +465,9 @@ class ProjectSetupWidget(QWidget):
 
         # 4.2 连拍聚合去重程度
         cluster_row = QHBoxLayout()
-        cluster_header = QLabel("相似照片去重:")
-        cluster_header.setStyleSheet("color: #a1a1aa; font-weight: 600; font-size: 12px; border: none; background: transparent;")
-        cluster_row.addWidget(cluster_header)
+        self.lbl_cluster_header = QLabel(t("setup.cluster_header"))
+        self.lbl_cluster_header.setStyleSheet("color: #a1a1aa; font-weight: 600; font-size: 12px; border: none; background: transparent;")
+        cluster_row.addWidget(self.lbl_cluster_header)
         cluster_row.addStretch()
 
         self.cluster_switcher = ClusterToleranceWidget(default_mode="standard", parent=self)
@@ -478,10 +484,6 @@ class ProjectSetupWidget(QWidget):
 
         prog_header_row = QHBoxLayout()
         prog_header_row.setContentsMargins(0, 0, 0, 0)
-        self.lbl_progress_step = QLabel("预计时间 计算中...")
-        self.lbl_progress_step.setStyleSheet("color: #a1a1aa; font-size: 11px; font-weight: 400;")
-        prog_header_row.addWidget(self.lbl_progress_step)
-
         prog_header_row.addStretch()
 
         self.lbl_progress_pct = QLabel("0%")
@@ -508,7 +510,7 @@ class ProjectSetupWidget(QWidget):
         card_layout.addWidget(self.progress_container)
 
         # 6. 核心启动按钮 (专业深色，杜绝高饱和纯绿)
-        self.btn_start = QPushButton("开始智能选片")
+        self.btn_start = QPushButton(t("setup.start_cull_simple"))
         self.btn_start.setFixedHeight(38)
         self.btn_start.setCursor(Qt.PointingHandCursor)
         self.btn_start.setStyleSheet("""
@@ -565,14 +567,14 @@ class ProjectSetupWidget(QWidget):
         self.total_raw = total_raw
         self.raw_exts_str = raw_exts
 
-        name = folder.name if folder else "照片相册"
+        name = folder.name if folder else t("setup.default_album_name")
         path_str = str(folder.resolve()) if folder else ""
         self.lbl_folder_name.setText(name)
         self.lbl_folder_path.setText(path_str)
-        self.pill_jpg.setText(f"待选照片: {total_jpg} 张")
+        self.pill_jpg.setText(t("setup.photos_count", count=total_jpg))
 
         ext_suffix = f" ({raw_exts})" if raw_exts else ""
-        self.pill_raw.setText(f"配对 RAW: {total_raw} 份{ext_suffix}")
+        self.pill_raw.setText(f"{t('setup.matched_raws', count=total_raw)}{ext_suffix}")
 
         # 载入相册封面堆叠缩略图
         cover_pixmap = None
@@ -582,7 +584,7 @@ class ProjectSetupWidget(QWidget):
 
         self.progress_container.setVisible(False)
         self.btn_start.setEnabled(True)
-        self.btn_start.setText(f"开始智能选片 ({total_jpg} 张)")
+        self.btn_start.setText(t("setup.start_cull", count=total_jpg))
         self.stack.setCurrentIndex(1)
 
     def set_has_analyzed_results(self, has_results: bool):
@@ -594,12 +596,49 @@ class ProjectSetupWidget(QWidget):
         self.progress_container.setVisible(is_running)
         self.btn_start.setEnabled(not is_running)
         if is_running:
-            self.btn_start.setText("正在执行智能选片...")
-            self.lbl_progress_step.setText(step_desc)
+            self.btn_start.setText(t("setup.culling_running"))
             self.lbl_progress_pct.setText(f"{progress_pct}%")
             self.progress_bar.setValue(progress_pct)
         else:
-            self.btn_start.setText(f"开始智能选片 ({self.total_jpg} 张)")
+            if self.total_jpg > 0:
+                self.btn_start.setText(t("setup.start_cull", count=self.total_jpg))
+            else:
+                self.btn_start.setText(t("setup.start_cull_simple"))
+
+    def retranslate_ui(self):
+        """响应多语言切换，即时刷新界面文案"""
+        self.empty_title.setText(t("setup.drop_title"))
+        self.empty_subtitle.setText(t("setup.drop_subtitle"))
+        self.btn_empty_browse.setText(t("topbar.open_album"))
+
+        if not self.current_folder:
+            self.lbl_folder_name.setText(t("setup.ready_title"))
+        self.btn_return_workstation.setText(t("setup.back_to_picks"))
+        self.btn_change.setText(t("setup.select_other"))
+        self.lbl_policy_header.setText(t("setup.policy_header"))
+        self.lbl_cluster_header.setText(t("setup.cluster_header"))
+
+        policy_texts = [
+            (t("setup.policy_single_title"), t("setup.policy_single_sub"), t("setup.policy_single_tag")),
+            (t("setup.policy_top2_title"), t("setup.policy_top2_sub"), t("setup.policy_top2_tag")),
+            (t("setup.policy_dynamic_title"), t("setup.policy_dynamic_sub"), t("setup.policy_dynamic_tag")),
+        ]
+        for card, (title, sub, tag) in zip(self.policy_cards, policy_texts):
+            card.retranslate_ui(title, sub, tag)
+
+        self.cluster_switcher.retranslate_ui()
+
+        if self.total_jpg > 0 or self.total_raw > 0:
+            self.pill_jpg.setText(t("setup.photos_count", count=self.total_jpg))
+            ext_suffix = f" ({self.raw_exts_str})" if self.raw_exts_str else ""
+            self.pill_raw.setText(f"{t('setup.matched_raws', count=self.total_raw)}{ext_suffix}")
+            if self.btn_start.isEnabled():
+                self.btn_start.setText(t("setup.start_cull", count=self.total_jpg))
+        else:
+            self.pill_jpg.setText(t("setup.photos_count", count=0))
+            self.pill_raw.setText(t("setup.matched_raws", count=0))
+            if self.btn_start.isEnabled():
+                self.btn_start.setText(t("setup.start_cull_simple"))
 
     def _on_cluster_tolerance_changed(self, mode: str):
         """用户切换连拍聚合度"""

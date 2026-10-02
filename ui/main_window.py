@@ -36,8 +36,10 @@ from ui.widgets.scenario_filter import ScenarioFilterWidget
 from ui.widgets.filter_sort_bar import FilterSortHeaderBar
 from ui.widgets.face_strip import FaceStripWidget
 from ui.widgets.cluster_switcher import ClusterToleranceWidget
+from ui.dialogs.preferences_dialog import PreferencesDialog, PreferenceDialog
 from ui.styles import DARK_THEME_QSS
 from utils.image_io import ImageIO
+from utils.i18n import i18n, t
 
 _ICONS_DIR = Path(__file__).resolve().parent.parent / "assets" / "icons"
 
@@ -83,35 +85,28 @@ class AnalysisWorker(QThread):
                 return
 
             # 阶段 1: 解析拍摄时间戳 (10% ~ 20%)
-            self.progress.emit(10, total, "预计时间 计算中...")
+            self.progress.emit(10, total, "")
             for idx, it in enumerate(self.items, start=1):
                 it.exif = ExifParser.parse(it.jpg_path)
                 if idx % 20 == 0 or idx == total:
                     pct = 10 + int((idx / total) * 10)
-                    self.progress.emit(pct, total, "预计时间 计算中...")
+                    self.progress.emit(pct, total, "")
 
             # 阶段 2: AI 深度人脸质检与四向自适应直立化 (20% ~ 75%)
             analyzer = FaceAnalyzer()
-            t_start = time.perf_counter()
             for idx, it in enumerate(self.items, start=1):
                 analyzer.analyze_image(it)
                 pct = 20 + int((idx / total) * 55)
-                elapsed = time.perf_counter() - t_start
-                avg_time = elapsed / idx
-                rem_sec = int((total - idx) * avg_time)
-                m = rem_sec // 60
-                s = rem_sec % 60
-                time_str = f"预计时间 {m}:{s:02d}"
-                self.progress.emit(pct, total, time_str)
+                self.progress.emit(pct, total, "")
 
             # 阶段 3: 多维语义连拍聚类 (结合三层审美硬门禁与容差档位) (75% ~ 85%)
-            self.progress.emit(75, total, "预计时间 0:05")
+            self.progress.emit(75, total, "")
             cluster = BurstCluster(mode=self.cluster_mode)
             groups = cluster.cluster(self.items)
-            self.progress.emit(85, total, "预计时间 0:03")
+            self.progress.emit(85, total, "")
 
             # 阶段 4: 双层漏斗排序决策 (85% ~ 100%)
-            self.progress.emit(88, total, "预计时间 0:01")
+            self.progress.emit(88, total, "")
             ranker = PhotoRanker(
                 weights=self.weights,
                 default_keep_count=self.keep_mode,
@@ -120,7 +115,7 @@ class AnalysisWorker(QThread):
             for g in groups:
                 ranker.rank_group(g, keep_count=self.keep_mode, dynamic_keep=self.dynamic_keep)
 
-            self.progress.emit(100, total, "分析完成")
+            self.progress.emit(100, total, "")
             self.finished_analysis.emit(self.items, groups)
 
         except Exception as e:
@@ -211,6 +206,10 @@ class MainWindow(QMainWindow):
         if app:
             app.installEventFilter(self)
 
+        # 连接全局多语言动态响应并执行初次本地化
+        i18n.language_changed.connect(self._apply_language)
+        self._apply_language()
+
     def _init_ui(self):
         # 1. 顶部专业全局操作栏
         self._init_toolbar()
@@ -239,17 +238,17 @@ class MainWindow(QMainWindow):
 
     def _init_toolbar(self):
         """顶部全局导航与操作栏 (Obsidian Neutral Studio 纯中性黑灰通透排布)"""
-        self.toolbar = QToolBar("全局操作栏")
+        self.toolbar = QToolBar()
         self.toolbar.setMovable(False)
         self.addToolBar(self.toolbar)
 
         # 打开相册 / 更换文件夹 (商业级设计：全局常驻可见，支持 Ctrl+O 与最近历史下拉菜单)
         self.btn_open_folder = QToolButton()
         self.btn_open_folder.setIcon(QIcon(str(_ICONS_DIR / "folder.svg")))
-        self.btn_open_folder.setIconSize(QSize(13, 13))
+        self.btn_open_folder.setIconSize(QSize(11, 11))
         self.btn_open_folder.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        self.btn_open_folder.setText("打开相册")
-        self.btn_open_folder.setToolTip("打开相册文件夹 (Ctrl+O)")
+        self.btn_open_folder.setText(t("topbar.open_album"))
+        self.btn_open_folder.setToolTip(t("topbar.open_album_tooltip"))
         self.btn_open_folder.setPopupMode(QToolButton.MenuButtonPopup)
         self.btn_open_folder.setFocusPolicy(Qt.NoFocus)
         self.btn_open_folder.setStyleSheet("""
@@ -313,7 +312,7 @@ class MainWindow(QMainWindow):
         self.toolbar.addSeparator()
 
         # 相册名称 (沉稳主标题)
-        self.lbl_album_title = QLabel("尚未导入相册")
+        self.lbl_album_title = QLabel(t("topbar.no_album"))
         self.lbl_album_title.setStyleSheet("font-size: 12px; font-weight: 600; color: #f4f4f5; padding-left: 4px;")
         self.toolbar.addWidget(self.lbl_album_title)
 
@@ -322,7 +321,7 @@ class MainWindow(QMainWindow):
         sep_lbl.setStyleSheet("color: #52525b; font-size: 10px; padding: 0 4px;")
         self.toolbar.addWidget(sep_lbl)
 
-        self.badge_all = QLabel("全部 0 张")
+        self.badge_all = QLabel(f"{t('topbar.all')}: 0")
         self.badge_all.setStyleSheet("color: #71717a; font-size: 11px; background: transparent; border: none; padding: 0 2px;")
         self.toolbar.addWidget(self.badge_all)
 
@@ -330,7 +329,7 @@ class MainWindow(QMainWindow):
         sep_lbl2.setStyleSheet("color: #3f3f46; font-size: 10px; padding: 0 4px;")
         self.toolbar.addWidget(sep_lbl2)
 
-        self.badge_selected = QLabel("精选 0 张")
+        self.badge_selected = QLabel(f"{t('topbar.picks')}: 0")
         self.badge_selected.setStyleSheet("color: #a1a1aa; font-size: 11px; font-weight: 500; background: transparent; border: none; padding: 0 2px;")
         self.toolbar.addWidget(self.badge_selected)
 
@@ -338,7 +337,7 @@ class MainWindow(QMainWindow):
         sep_lbl3.setStyleSheet("color: #3f3f46; font-size: 10px; padding: 0 4px;")
         self.toolbar.addWidget(sep_lbl3)
 
-        self.badge_vetoed = QLabel("淘汰 0 张")
+        self.badge_vetoed = QLabel(f"{t('topbar.rejects')}: 0")
         self.badge_vetoed.setStyleSheet("color: #71717a; font-size: 11px; background: transparent; border: none; padding: 0 2px;")
         self.toolbar.addWidget(self.badge_vetoed)
 
@@ -347,7 +346,7 @@ class MainWindow(QMainWindow):
         spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self.toolbar.addWidget(spacer)
 
-        self.btn_dispatch = QPushButton("导出精选")
+        self.btn_dispatch = QPushButton(t("topbar.export_picks"))
         self.btn_dispatch.setEnabled(False)
         self.btn_dispatch.setFocusPolicy(Qt.NoFocus)
         self.btn_dispatch.setStyleSheet("""
@@ -380,7 +379,7 @@ class MainWindow(QMainWindow):
         self.btn_pref.setIconSize(QSize(14, 14))
         self.btn_pref.setFixedSize(26, 26)
         self.btn_pref.setFocusPolicy(Qt.NoFocus)
-        self.btn_pref.setToolTip("智能选片准则说明")
+        self.btn_pref.setToolTip(t("topbar.preferences_tooltip"))
         self.btn_pref.setStyleSheet("""
             QPushButton {
                 background-color: #1a1a1f;
@@ -409,9 +408,9 @@ class MainWindow(QMainWindow):
         sidebar_layout.setSpacing(6)
 
         # 0. 相册目录 (商业级设计：常驻指示当前所在目录并提供一键更换)
-        catalog_header = QLabel("相册目录")
-        catalog_header.setStyleSheet("color: #71717a; font-size: 10px; font-weight: 600; letter-spacing: 1px; padding-left: 2px;")
-        sidebar_layout.addWidget(catalog_header)
+        self.lbl_catalog_header = QLabel(t("sidebar.catalog"))
+        self.lbl_catalog_header.setStyleSheet("color: #71717a; font-size: 10px; font-weight: 600; letter-spacing: 1px; padding-left: 2px;")
+        sidebar_layout.addWidget(self.lbl_catalog_header)
 
         self.catalog_card = QFrame()
         self.catalog_card.setStyleSheet("""
@@ -425,12 +424,12 @@ class MainWindow(QMainWindow):
         catalog_layout.setContentsMargins(8, 5, 8, 5)
         catalog_layout.setSpacing(6)
 
-        self.lbl_sidebar_folder_name = QLabel("当前相册")
+        self.lbl_sidebar_folder_name = QLabel(t("sidebar.curr_album"))
         self.lbl_sidebar_folder_name.setStyleSheet("color: #e4e4e7; font-size: 11px; font-weight: 600; background: transparent; border: none;")
         self.lbl_sidebar_folder_name.setToolTip("当前照片所在目录")
         catalog_layout.addWidget(self.lbl_sidebar_folder_name, 1)
 
-        self.btn_sidebar_change = QPushButton("更换")
+        self.btn_sidebar_change = QPushButton(t("sidebar.change"))
         self.btn_sidebar_change.setFocusPolicy(Qt.NoFocus)
         self.btn_sidebar_change.setCursor(Qt.PointingHandCursor)
         self.btn_sidebar_change.setStyleSheet("""
@@ -461,9 +460,9 @@ class MainWindow(QMainWindow):
         sidebar_layout.addWidget(sep0)
 
         # 1. 视图范围 (全部 / 精选 / 淘汰)
-        filter_header = QLabel("照片视图")
-        filter_header.setStyleSheet("color: #71717a; font-size: 10px; font-weight: 600; letter-spacing: 1px; padding-left: 2px;")
-        sidebar_layout.addWidget(filter_header)
+        self.lbl_views_header = QLabel(t("sidebar.views"))
+        self.lbl_views_header.setStyleSheet("color: #71717a; font-size: 10px; font-weight: 600; letter-spacing: 1px; padding-left: 2px;")
+        sidebar_layout.addWidget(self.lbl_views_header)
 
         self.scenario_filter = ScenarioFilterWidget()
         self.scenario_filter.filter_changed.connect(self._on_filter_changed)
@@ -476,9 +475,9 @@ class MainWindow(QMainWindow):
         sidebar_layout.addWidget(sep1)
 
         # 2. 连拍动作聚合度策略 (单色极简分段控制器)
-        cluster_header = QLabel("连拍聚合")
-        cluster_header.setStyleSheet("color: #71717a; font-size: 10px; font-weight: 600; letter-spacing: 1px; padding-left: 2px;")
-        sidebar_layout.addWidget(cluster_header)
+        self.lbl_cluster_header = QLabel(t("sidebar.cluster_tolerance"))
+        self.lbl_cluster_header.setStyleSheet("color: #71717a; font-size: 10px; font-weight: 600; letter-spacing: 1px; padding-left: 2px;")
+        sidebar_layout.addWidget(self.lbl_cluster_header)
 
         self.cluster_switcher = ClusterToleranceWidget(default_mode="standard", parent=self)
         self.cluster_switcher.tolerance_changed.connect(self._on_cluster_mode_changed)
@@ -491,9 +490,9 @@ class MainWindow(QMainWindow):
         sidebar_layout.addWidget(sep2)
 
         # 3. 连拍动作组列表 (目录树结构化排版)
-        group_header = QLabel("连拍分组")
-        group_header.setStyleSheet("color: #71717a; font-size: 10px; font-weight: 600; letter-spacing: 1px; padding-left: 2px;")
-        sidebar_layout.addWidget(group_header)
+        self.lbl_bursts_header = QLabel(t("sidebar.burst_groups"))
+        self.lbl_bursts_header.setStyleSheet("color: #71717a; font-size: 10px; font-weight: 600; letter-spacing: 1px; padding-left: 2px;")
+        sidebar_layout.addWidget(self.lbl_bursts_header)
 
         self.group_list = QListWidget()
         self.group_list.setFocusPolicy(Qt.NoFocus)
@@ -533,7 +532,7 @@ class MainWindow(QMainWindow):
         status_bar.setStyleSheet("QStatusBar::item { border: none; padding: 0 4px; }")
 
         # 1. 左侧动态动作指南 (真实诚实无虚标，支持平铺与 A/B 对比模式动态切换)
-        self.lbl_shortcuts = QLabel("1~9 精选/取消  •  0 清空本组  •  ←→ 移动焦点  •  ↑↓ 切换连拍组")
+        self.lbl_shortcuts = QLabel(t("status.shortcuts_hint"))
         self.lbl_shortcuts.setStyleSheet("color: #71717a; font-size: 10px; padding-left: 8px; border: none; background: transparent;")
         status_bar.addWidget(self.lbl_shortcuts)
 
@@ -542,7 +541,7 @@ class MainWindow(QMainWindow):
         spacer1.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         status_bar.addWidget(spacer1, 1)
 
-        self.lbl_viewport_info = QLabel("视口就绪")
+        self.lbl_viewport_info = QLabel(t("status.viewport_ready"))
         self.lbl_viewport_info.setStyleSheet("color: #71717a; font-size: 10px; font-weight: 400; border: none; background: transparent;")
         self.comp_view.viewport_info_changed.connect(self.lbl_viewport_info.setText)
         status_bar.addWidget(self.lbl_viewport_info)
@@ -552,7 +551,7 @@ class MainWindow(QMainWindow):
         status_bar.addWidget(spacer2, 1)
 
         # 3. 右侧当前组指示器
-        self.lbl_status = QLabel("就绪")
+        self.lbl_status = QLabel(t("status.ready"))
         self.lbl_status.setStyleSheet("color: #71717a; font-size: 10px; padding-right: 12px; border: none; background: transparent;")
         status_bar.addPermanentWidget(self.lbl_status)
 
@@ -756,9 +755,7 @@ class MainWindow(QMainWindow):
         # 刷新顶部徽标与胶囊统计
         total_selected = sum(1 for it in self.items if it.is_selected)
         total_vetoed = sum(1 for it in self.items if it.is_vetoed)
-        self.badge_all.setText(f"全部: {len(self.items)}")
-        self.badge_selected.setText(f"精选: {total_selected}")
-        self.badge_vetoed.setText(f"淘汰: {total_vetoed}")
+        self._update_badges()
         self.scenario_filter.update_counts(len(self.groups), total_selected, total_vetoed)
 
         if self.groups:
@@ -792,9 +789,7 @@ class MainWindow(QMainWindow):
         # 刷新统计标签
         total_selected = sum(1 for it in items if it.is_selected)
         total_vetoed = sum(1 for it in items if it.is_vetoed)
-        self.badge_all.setText(f"全部: {len(items)}")
-        self.badge_selected.setText(f"精选: {total_selected}")
-        self.badge_vetoed.setText(f"淘汰: {total_vetoed}")
+        self._update_badges()
 
         # 刷新侧边栏场景过滤与连拍组
         self.scenario_filter.update_counts(len(groups), total_selected, total_vetoed)
@@ -824,15 +819,15 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(6, 0, 8, 0)
         layout.setSpacing(0)
 
-        lbl_name = QLabel(f"连拍组 {group_idx:02d}")
-        lbl_name.setFixedWidth(74)
+        lbl_name = QLabel(f"{t('sidebar.burst_group_prefix')} {group_idx:02d}")
+        lbl_name.setFixedWidth(78)
         lbl_name.setStyleSheet("color: #e4e4e7; font-size: 11px; font-weight: 500; background: transparent;")
         layout.addWidget(lbl_name)
 
         layout.addStretch()
 
-        lbl_cnt = QLabel(f"{count} 张")
-        lbl_cnt.setFixedWidth(42)
+        lbl_cnt = QLabel(t("sidebar.badge_photos", count=count))
+        lbl_cnt.setFixedWidth(52)
         lbl_cnt.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         lbl_cnt.setStyleSheet("color: #71717a; font-size: 11px; background: transparent;")
         layout.addWidget(lbl_cnt)
@@ -843,7 +838,7 @@ class MainWindow(QMainWindow):
         lbl_dot.setStyleSheet("color: #3f3f46; font-size: 9px; background: transparent;")
         layout.addWidget(lbl_dot)
 
-        pick_str = f"★ {sel_cnt}" if sel_cnt > 0 else "无"
+        pick_str = f"★ {sel_cnt}" if sel_cnt > 0 else t("status.group_none")
         pick_color = "#cbd5e1" if sel_cnt > 0 else "#52525b"
         lbl_pick = QLabel(pick_str)
         lbl_pick.setFixedWidth(36)
@@ -858,8 +853,8 @@ class MainWindow(QMainWindow):
         self.group_list.clear()
         for idx, g in enumerate(self.groups, start=1):
             sel_cnt = len(g.selected_items)
-            pick_str = f"★ {sel_cnt}" if sel_cnt > 0 else "无"
-            item_text = f"连拍组 {idx:02d}    {g.count} 张    •    {pick_str}"
+            pick_str = f"★ {sel_cnt}" if sel_cnt > 0 else t("status.group_none")
+            item_text = f"{t('sidebar.burst_group_prefix')} {idx:02d}    {t('sidebar.badge_photos', count=g.count)}    •    {pick_str}"
             lw_item = QListWidgetItem("")
             lw_item.setData(Qt.UserRole, item_text)
             lw_item.setSizeHint(QSize(220, 28))
@@ -969,8 +964,7 @@ class MainWindow(QMainWindow):
 
         total_selected = sum(1 for it in self.items if it.is_selected)
         total_vetoed = sum(1 for it in self.items if it.is_vetoed)
-        self.badge_selected.setText(f"精选: {total_selected}")
-        self.badge_vetoed.setText(f"淘汰: {total_vetoed}")
+        self._update_badges()
         self.scenario_filter.update_counts(len(self.groups), total_selected, total_vetoed)
 
     def _on_candidate_promoted(self, demoted_ref_stem: str, promoted_cand_stem: str):
@@ -1009,26 +1003,96 @@ class MainWindow(QMainWindow):
 
         total_selected = sum(1 for it in self.items if it.is_selected)
         total_vetoed = sum(1 for it in self.items if it.is_vetoed)
-        self.badge_selected.setText(f"精选: {total_selected}")
-        self.badge_vetoed.setText(f"淘汰: {total_vetoed}")
+        self._update_badges()
         self.scenario_filter.update_counts(len(self.groups), total_selected, total_vetoed)
 
+    def _update_badges(self):
+        """统一刷新顶栏三色宏观元数据胶囊"""
+        total_items = len(self.items) if self.items else 0
+        total_selected = sum(1 for it in self.items if it.is_selected) if self.items else 0
+        total_vetoed = sum(1 for it in self.items if it.is_vetoed) if self.items else 0
+        if hasattr(self, 'badge_all'):
+            self.badge_all.setText(f"{t('topbar.all')}: {total_items}")
+        if hasattr(self, 'badge_selected'):
+            self.badge_selected.setText(f"{t('topbar.picks')}: {total_selected}")
+        if hasattr(self, 'badge_vetoed'):
+            self.badge_vetoed.setText(f"{t('topbar.rejects')}: {total_vetoed}")
+
+    def _apply_language(self, lang: Optional[str] = None):
+        """即时响应系统语言切换，多级级联重绘所有组件"""
+        self.setWindowTitle(t("app.title"))
+
+        # 顶栏
+        if hasattr(self, "btn_open_folder"):
+            self.btn_open_folder.setText(t("topbar.open_album"))
+            self.btn_open_folder.setToolTip(t("topbar.open_album_tooltip"))
+        if hasattr(self, "btn_dispatch"):
+            self.btn_dispatch.setText(t("topbar.export_picks"))
+        if hasattr(self, "btn_pref"):
+            self.btn_pref.setToolTip(t("topbar.preferences_tooltip"))
+
+        if hasattr(self, "lbl_album_title"):
+            if not self.current_folder:
+                self.lbl_album_title.setText(t("topbar.no_album"))
+            else:
+                self.lbl_album_title.setText(self.current_folder.name)
+
+        self._update_badges()
+
+        # 侧边栏
+        if hasattr(self, "lbl_catalog_header"):
+            self.lbl_catalog_header.setText(t("sidebar.catalog"))
+        if hasattr(self, "btn_sidebar_change"):
+            self.btn_sidebar_change.setText(t("sidebar.change"))
+        if hasattr(self, "lbl_sidebar_folder_name"):
+            if not self.current_folder:
+                self.lbl_sidebar_folder_name.setText(t("sidebar.curr_album"))
+            else:
+                self.lbl_sidebar_folder_name.setText(self.current_folder.name)
+        if hasattr(self, "lbl_views_header"):
+            self.lbl_views_header.setText(t("sidebar.views"))
+        if hasattr(self, "lbl_cluster_header"):
+            self.lbl_cluster_header.setText(t("sidebar.cluster_tolerance"))
+        if hasattr(self, "lbl_bursts_header"):
+            self.lbl_bursts_header.setText(t("sidebar.burst_groups"))
+
+        if hasattr(self, "lbl_shortcuts"):
+            self.lbl_shortcuts.setText(t("status.shortcuts_hint"))
+
+        if hasattr(self, "scenario_filter"):
+            self.scenario_filter.retranslate_ui()
+
+        if hasattr(self, "cluster_switcher"):
+            self.cluster_switcher.retranslate_ui()
+
+        if hasattr(self, "group_list") and self.groups:
+            self._refresh_group_list()
+
+        # 子视图
+        if hasattr(self, "setup_view"):
+            self.setup_view.retranslate_ui()
+
+        if hasattr(self, "filter_sort_bar"):
+            self.filter_sort_bar.retranslate_ui()
+
+        if hasattr(self, "comp_view"):
+            self.comp_view.retranslate_ui()
+
     def _on_dispatch(self):
-        """一键安全分流"""
+        """一键安全分流 (尊重 JPG / RAW 导出偏好)"""
         if not self.items:
             return
 
         selected_count = sum(1 for it in self.items if it.is_selected)
         if selected_count == 0:
-            QMessageBox.information(self, "提示", "当前没有勾选任何精选照片！")
+            msg = "当前没有勾选任何精选照片！" if i18n.language == "zh" else "No picked photos to export!"
+            QMessageBox.information(self, t("pref.title"), msg)
             return
 
         reply = QMessageBox.question(
             self,
-            "确认归档分流",
-            f"即将把选中的 {selected_count} 张照片（以及所有配对成功的同名 RAW 原片）\n"
-            f"安全移动到当前目录下的 【_精选】 文件夹中。\n\n"
-            f"原文件绝不删除，随时支持【一键撤回】。是否继续？",
+            t("dispatch.confirm_title"),
+            t("dispatch.confirm_msg", count=selected_count),
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.Yes
         )
@@ -1037,26 +1101,27 @@ class MainWindow(QMainWindow):
             try:
                 jpg_cnt, raw_cnt, dest_dir = PhotoDispatcher.dispatch(
                     items=self.items,
-                    mode=DispatchMode.MOVE
+                    mode=DispatchMode.MOVE,
+                    export_jpg=i18n.export_jpg,
+                    export_raw=i18n.export_raw
                 )
                 self.last_dispatched_dir = dest_dir
                 self._can_undo = True
                 QMessageBox.information(
                     self,
-                    "归档成功",
-                    f"已成功归档至：\n{dest_dir}\n\n"
-                    f"共归档精选 JPG: {jpg_cnt} 张\n"
-                    f"联动归档同名 RAW: {raw_cnt} 份\n\n"
-                    f"如需还原，可随时按快捷键 Ctrl+Z。"
+                    t("dispatch.success_title"),
+                    t("dispatch.success_msg", dir=dest_dir, jpg_cnt=jpg_cnt, raw_cnt=raw_cnt)
                 )
-                self.lbl_status.setText(f"归档成功！{jpg_cnt} 张 JPG 与 {raw_cnt} 份 RAW 已移入 _精选。")
+                status_msg = f"已成功归档至 {dest_dir.name}：{jpg_cnt} JPG, {raw_cnt} RAW" if i18n.language == "zh" else f"Exported to {dest_dir.name}: {jpg_cnt} JPG, {raw_cnt} RAW"
+                self.lbl_status.setText(status_msg)
             except Exception as e:
-                QMessageBox.critical(self, "归档失败", f"执行分流出现异常: {e}")
+                QMessageBox.critical(self, t("dispatch.fail_title"), t("dispatch.fail_msg", err=e))
 
     def _on_undo(self):
         """一键撤回分流"""
         if not self.last_dispatched_dir or not self.last_dispatched_dir.exists():
-            QMessageBox.warning(self, "提示", "未找到可撤销的归档记录！")
+            msg = "未找到可撤销的归档记录！" if i18n.language == "zh" else "No export history to undo!"
+            QMessageBox.warning(self, t("pref.title"), msg)
             return
 
         try:
@@ -1064,15 +1129,16 @@ class MainWindow(QMainWindow):
             self._can_undo = False
             QMessageBox.information(
                 self,
-                "撤回成功",
-                f"已将 {r_jpg} 张 JPG 与 {r_raw} 份 RAW 完整还原至原始目录！"
+                t("dispatch.undo_title"),
+                t("dispatch.undo_msg", jpg_cnt=r_jpg, raw_cnt=r_raw)
             )
-            self.lbl_status.setText("已撤销上一次分流，所有原片已原路还原。")
+            undo_status = "已撤销上一次分流，所有原片已原路还原。" if i18n.language == "zh" else "Export undone. Files restored to original location."
+            self.lbl_status.setText(undo_status)
         except Exception as e:
-            QMessageBox.critical(self, "撤回失败", f"还原出现异常: {e}")
+            QMessageBox.critical(self, t("dispatch.fail_title"), f"Undo failed: {e}")
 
     def _on_open_preferences(self):
-        dialog = PreferenceDialog(self.learner, self)
+        dialog = PreferencesDialog(self.learner, self)
         dialog.exec()
 
     def _on_clear_current_group_selections(self):
@@ -1101,8 +1167,7 @@ class MainWindow(QMainWindow):
 
         total_selected = sum(1 for it in self.items if it.is_selected)
         total_vetoed = sum(1 for it in self.items if it.is_vetoed)
-        self.badge_selected.setText(f"精选: {total_selected}")
-        self.badge_vetoed.setText(f"淘汰: {total_vetoed}")
+        self._update_badges()
         self.scenario_filter.update_counts(len(self.groups), total_selected, total_vetoed)
 
     def keyPressEvent(self, event):

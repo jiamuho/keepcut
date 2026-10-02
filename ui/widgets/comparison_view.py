@@ -12,7 +12,7 @@ from typing import Optional, List
 import cv2
 import numpy as np
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtGui import QImage, QPixmap, QWheelEvent
 from PySide6.QtWidgets import (
     QWidget, QHBoxLayout, QVBoxLayout, QLabel, QPushButton, QFrame,
     QScrollArea, QSizePolicy
@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 from core.data_models import ImageItem, BurstGroup
 from core.ranker import PhotoRanker
 from utils.image_io import ImageIO
+from utils.i18n import t, translate_veto_reason
 
 
 class DummyMetricProp:
@@ -199,11 +200,12 @@ class PhotoCardWidget(QFrame):
         """刷新右上角商业级大字号总分徽章 (沉稳岩石灰底 + 纯净冷白 14px 粗体数字 + 克制星标)"""
         if not hasattr(self, 'score_badge'):
             return
+        pts_suffix = t("card.pts_suffix")
         if self.item.is_vetoed:
             self.score_badge.setText(
-                "<font color='#71717a' style='font-size:10px;'>淘汰 </font>"
+                f"<font color='#71717a' style='font-size:10px;'>{t('topbar.rejects')} </font>"
                 "<b style='font-size:13px; color:#71717a;'>0.0</b>"
-                "<font color='#52525b' style='font-size:10px;'> 分</font>"
+                f"<font color='#52525b' style='font-size:10px;'> {pts_suffix}</font>"
             )
             self.score_badge.setStyleSheet("""
                 QLabel#score_badge {
@@ -219,7 +221,7 @@ class PhotoCardWidget(QFrame):
             self.score_badge.setText(
                 f"{star_prefix}"
                 f"<b style='font-size:14px; font-weight:700; color:#f8fafc;'>{score:.1f}</b>"
-                f"<font color='#64748b' style='font-size:10px;'> 分</font>"
+                f"<font color='#64748b' style='font-size:10px;'> {pts_suffix}</font>"
             )
             border_color = "#3b4252" if score >= 90.0 else "#252730"
             self.score_badge.setStyleSheet(f"""
@@ -292,32 +294,32 @@ class PhotoCardWidget(QFrame):
             )
 
             # 四大维度状态语义化呈现：告别冰冷数字，摄影直觉秒懂
-            sh_word = "对焦清晰" if sh_100 >= 75 else "清晰欠佳"
+            sh_word = t("card.sharp") if sh_100 >= 75 else t("card.soft")
             if face.is_smiling_eye:
-                eye_word = "灵动眼神"
+                eye_word = t("card.expressive_eye")
             elif eye_100 >= 80:
-                eye_word = "眼神有光"
+                eye_word = t("card.catchlight")
             elif eye_100 >= 60:
-                eye_word = "自然眼神"
+                eye_word = t("card.natural_eye")
             else:
-                eye_word = "眼神微眯"
+                eye_word = t("card.narrow_eye")
 
             abs_yaw = abs(face.yaw)
             if abs_yaw <= 12:
-                pose_word = "端正视角"
+                pose_word = t("card.frontal")
             elif abs_yaw <= 36:
-                pose_word = "黄金视角"
+                pose_word = t("card.hero_angle")
             elif abs_yaw <= 50:
-                pose_word = "侧颜视角"
+                pose_word = t("card.side_profile")
             else:
-                pose_word = "大侧视角"
+                pose_word = t("card.steep_profile")
 
             if smile_100 >= 85:
-                smile_word = "神态生动"
+                smile_word = t("card.vivid_smile")
             elif smile_100 >= 65:
-                smile_word = "神态舒展"
+                smile_word = t("card.relaxed_smile")
             else:
-                smile_word = "神态沉静"
+                smile_word = t("card.calm_smile")
 
             hud_str = (
                 f"<font color='#d4d4d8'>{sh_word}</font>  "
@@ -456,8 +458,8 @@ class PhotoCardWidget(QFrame):
         """刷新精选边框、按钮文本与右上角大字号总分徽章 (暗岩蓝 #475569 专业低饱和沉稳色调)"""
         if self.item.is_selected:
             border_style = "border: 1.5px solid #475569;"
-            self.badge_label.setText("<font color='#38bdf8'><b>★</b> 智能精选</font>")
-            self.toggle_btn.setText("取消精选")
+            self.badge_label.setText(f"<font color='#38bdf8'><b>★</b> {t('card.ai_best_pick')}</font>")
+            self.toggle_btn.setText(t("card.btn_unpick"))
             self.toggle_btn.setStyleSheet("""
                 QPushButton {
                     background-color: #1e2430;
@@ -481,8 +483,9 @@ class PhotoCardWidget(QFrame):
             """)
         elif self.item.is_vetoed:
             border_style = "border: 1px solid #29241c;"
-            self.badge_label.setText(f"<font color='#fde047'><b>!</b> {self.item.veto_reason}</font>")
-            self.toggle_btn.setText("改选保留")
+            reason_text = translate_veto_reason(self.item.veto_reason)
+            self.badge_label.setText(f"<font color='#fde047'><b>!</b> {reason_text}</font>")
+            self.toggle_btn.setText(t("card.btn_keep"))
             self.toggle_btn.setStyleSheet("""
                 QPushButton {
                     background-color: #1a1916;
@@ -506,8 +509,8 @@ class PhotoCardWidget(QFrame):
             """)
         else:
             border_style = "border: 1px solid #202026;"
-            self.badge_label.setText("<font color='#52525b'>待定</font>")
-            self.toggle_btn.setText("设为精选")
+            self.badge_label.setText(f"<font color='#52525b'>{t('card.pending')}</font>")
+            self.toggle_btn.setText(t("card.btn_pick"))
             self.toggle_btn.setStyleSheet("""
                 QPushButton {
                     background-color: #1a1a1f;
@@ -543,6 +546,38 @@ class PhotoCardWidget(QFrame):
             self.toggled.emit(self.item.stem)
 
 
+class SmoothHorizontalScrollArea(QScrollArea):
+    """支持鼠标滚轮智能横向滚动与 A/B 候选切换的专业核审视口"""
+    def __init__(self, owner=None, parent=None):
+        super().__init__(parent)
+        self._owner = owner
+
+    def wheelEvent(self, event: QWheelEvent):
+        if self._owner and getattr(self._owner, "is_ab_mode", False):
+            delta_y = event.angleDelta().y()
+            if delta_y < -30:
+                self._owner.next_candidate()
+                event.accept()
+                return
+            elif delta_y > 30:
+                self._owner.prev_candidate()
+                event.accept()
+                return
+
+        # 全景连续流模式：将鼠标滚轮纵向位移智能映射为横向滚动条位移
+        delta = event.angleDelta().y()
+        if delta == 0:
+            delta = event.angleDelta().x()
+
+        if delta != 0:
+            bar = self.horizontalScrollBar()
+            # 滚轮向下滚动 (delta < 0) -> 向右浏览照片；滚轮向上 (delta > 0) -> 向左返回
+            bar.setValue(bar.value() - int(delta * 1.0))
+            event.accept()
+        else:
+            super().wheelEvent(event)
+
+
 class GroupComparisonWidget(QWidget):
     """当前组全景平铺对比区域 (支持三大排序方案、自适应并排对比、A/B二选一与流式分页)"""
     item_selection_toggled = Signal(str)
@@ -572,13 +607,16 @@ class GroupComparisonWidget(QWidget):
         """是否处于 A/B 裁决对比模式"""
         return self._criteria.get("view_mode") == "ab_compare"
 
+    def wheelEvent(self, event: QWheelEvent):
+        self.scroll.wheelEvent(event)
+
     def _init_ui(self):
         main_layout = QVBoxLayout(self)
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(0)
 
         # 1. 横向滚动视口 (占据主空间，显式禁用焦点，彻底终结滑块拦截键盘方向键)
-        self.scroll = QScrollArea()
+        self.scroll = SmoothHorizontalScrollArea(owner=self)
         self.scroll.setWidgetResizable(True)
         self.scroll.setFocusPolicy(Qt.NoFocus)
         self.scroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")
@@ -636,15 +674,15 @@ class GroupComparisonWidget(QWidget):
         dock_layout.setContentsMargins(14, 0, 14, 0)
         dock_layout.setSpacing(10)
 
-        self.btn_prev_page = QPushButton("◀ 上一页")
+        self.btn_prev_page = QPushButton(t("card.btn_prev_page"))
         self.btn_prev_page.setFixedHeight(22)
         self.btn_prev_page.setFocusPolicy(Qt.NoFocus)
         self.btn_prev_page.clicked.connect(self._on_prev_page)
 
-        self.lbl_page_info = QLabel("共 0 张照片")
+        self.lbl_page_info = QLabel("")
         self.lbl_page_info.setStyleSheet("color: #71717a; font-size: 11px; font-weight: 400;")
 
-        self.btn_promote = QPushButton("⇄ 设为新标杆 (空格)")
+        self.btn_promote = QPushButton(t("card.btn_promote"))
         self.btn_promote.setObjectName("btn_promote")
         self.btn_promote.setFixedHeight(22)
         self.btn_promote.setCursor(Qt.PointingHandCursor)
@@ -652,7 +690,7 @@ class GroupComparisonWidget(QWidget):
         self.btn_promote.clicked.connect(self.promote_candidate)
         self.btn_promote.hide()
 
-        self.btn_next_page = QPushButton("下一页 ▶")
+        self.btn_next_page = QPushButton(t("card.btn_next_page"))
         self.btn_next_page.setFixedHeight(22)
         self.btn_next_page.setFocusPolicy(Qt.NoFocus)
         self.btn_next_page.clicked.connect(self._on_next_page)
@@ -811,7 +849,7 @@ class GroupComparisonWidget(QWidget):
                 self.btn_prev_page.hide()
                 self.btn_next_page.hide()
                 self.btn_promote.setEnabled(False)
-                page_text = "A/B 裁决  •  本组仅 1 张照片"
+                page_text = t("card.ab_single_photo")
             else:
                 self.btn_prev_page.show()
                 self.btn_next_page.show()
@@ -820,11 +858,11 @@ class GroupComparisonWidget(QWidget):
                 cand_item = candidates[self._cand_index]
                 items_to_render = [ref_item, cand_item]
 
-                self.btn_prev_page.setText("◀ 上一候选")
-                self.btn_next_page.setText("下一候选 ▶")
+                self.btn_prev_page.setText(t("card.btn_prev_cand"))
+                self.btn_next_page.setText(t("card.btn_next_cand"))
                 self.btn_prev_page.setEnabled(self._cand_index > 0)
                 self.btn_next_page.setEnabled(self._cand_index < len(candidates) - 1)
-                page_text = f"A/B 裁决  •  挑战者 {self._cand_index + 1}/{len(candidates)}"
+                page_text = t("card.ab_challenger_info", curr=self._cand_index + 1, total=len(candidates))
 
             self.lbl_page_info.setText(page_text)
             self.viewport_info_changed.emit(page_text)
@@ -838,16 +876,16 @@ class GroupComparisonWidget(QWidget):
             else:
                 self.btn_prev_page.show()
                 self.btn_next_page.show()
-                self.btn_prev_page.setText("◀ 上一张")
-                self.btn_next_page.setText("下一张 ▶")
+                self.btn_prev_page.setText(t("card.btn_prev_photo"))
+                self.btn_next_page.setText(t("card.btn_next_photo"))
                 self.btn_prev_page.setEnabled(self._focused_index > 0)
                 self.btn_next_page.setEnabled(self._focused_index < total_items - 1)
 
             # 全景连续流式画布：当前组所有照片平铺排列，彻底告别生硬分页断层
             items_to_render = items
             sel_cnt = sum(1 for it in items if it.is_selected)
-            sel_str = f"已精选 {sel_cnt} 张" if sel_cnt > 0 else "未精选"
-            page_text = f"本组 {total_items} 张  •  {sel_str}"
+            sel_str = t("card.picks_count", count=sel_cnt) if sel_cnt > 0 else t("card.picks_zero")
+            page_text = t("card.burst_info", total=total_items, picks=sel_str)
             self.lbl_page_info.setText(page_text)
             self.viewport_info_changed.emit(page_text)
 
@@ -863,7 +901,7 @@ class GroupComparisonWidget(QWidget):
             card.setFixedWidth(adaptive_w)
             if view_mode == "ab_compare":
                 if offset == 0:
-                    card.key_label.setText("★ A 标杆")
+                    card.key_label.setText(t("card.ab_benchmark"))
                     card.key_label.setStyleSheet("""
                         color: #fbbf24;
                         font-size: 11px;
@@ -875,7 +913,7 @@ class GroupComparisonWidget(QWidget):
                     """)
                 else:
                     cand_num_str = f"{self._cand_index + 1}/{len(candidates)}" if candidates else "1/1"
-                    card.key_label.setText(f"⇄ B 候选 ({cand_num_str})")
+                    card.key_label.setText(t("card.ab_challenger", pos=cand_num_str))
                     card.key_label.setStyleSheet("""
                         color: #38bdf8;
                         font-size: 11px;
@@ -1046,4 +1084,9 @@ class GroupComparisonWidget(QWidget):
     def refresh_views(self):
         for c in self.cards:
             c.update_state_view()
+
+    def retranslate_ui(self):
+        """响应多语言切换刷新对比工作台界面"""
+        self.btn_promote.setText(t("card.btn_promote"))
+        self._render_current_page()
 

@@ -26,7 +26,9 @@ class PhotoDispatcher:
         items: List[ImageItem],
         target_dir: Optional[str | Path] = None,
         mode: DispatchMode = DispatchMode.MOVE,
-        folder_name: str = "_精选"
+        folder_name: str = "_精选",
+        export_jpg: bool = True,
+        export_raw: bool = True
     ) -> Tuple[int, int, Path]:
         """
         执行精选照片及其配对 RAW 文件的归档分流。
@@ -35,6 +37,8 @@ class PhotoDispatcher:
         :param target_dir: 目标父目录 (若为 None，则取首张照片所在目录)
         :param mode: 移动或复制
         :param folder_name: 精选子文件夹名称
+        :param export_jpg: 是否导出 JPG 照片 (默认 True)
+        :param export_raw: 是否导出 RAW 底片 (默认 True)
         :return: (精选JPG数量, 联动RAW数量, 精选文件夹路径)
         """
         selected_items = [it for it in items if it.is_selected]
@@ -55,33 +59,34 @@ class PhotoDispatcher:
         raw_count = 0
 
         for it in selected_items:
-            # 1. 处理 JPG 文件
-            src_jpg = it.jpg_path
-            dst_jpg = dest_dir / src_jpg.name
-
-            # 避免覆盖同名文件
-            dst_jpg = PhotoDispatcher._resolve_duplicate_name(dst_jpg)
-
             manifest_entry = {
                 "stem": it.stem,
-                "original_jpg": str(src_jpg.resolve()),
-                "target_jpg": str(dst_jpg.resolve()),
+                "original_jpg": "",
+                "target_jpg": "",
                 "original_raw": "",
                 "target_raw": "",
                 "mode": mode.value
             }
 
-            if mode == DispatchMode.MOVE:
-                shutil.move(src_jpg, dst_jpg)
-            else:
-                shutil.copy2(src_jpg, dst_jpg)
-            
-            # 更新内存对象中的路径
-            it.jpg_path = dst_jpg
-            jpg_count += 1
+            # 1. 处理 JPG 文件 (若开启 export_jpg)
+            if export_jpg and it.jpg_path and it.jpg_path.exists():
+                src_jpg = it.jpg_path
+                dst_jpg = dest_dir / src_jpg.name
+                dst_jpg = PhotoDispatcher._resolve_duplicate_name(dst_jpg)
 
-            # 2. 联动处理配对 RAW 文件
-            if it.raw_path and it.raw_path.exists():
+                manifest_entry["original_jpg"] = str(src_jpg.resolve())
+                manifest_entry["target_jpg"] = str(dst_jpg.resolve())
+
+                if mode == DispatchMode.MOVE:
+                    shutil.move(src_jpg, dst_jpg)
+                else:
+                    shutil.copy2(src_jpg, dst_jpg)
+
+                it.jpg_path = dst_jpg
+                jpg_count += 1
+
+            # 2. 联动处理配对 RAW 文件 (若开启 export_raw)
+            if export_raw and it.raw_path and it.raw_path.exists():
                 src_raw = it.raw_path
                 dst_raw = dest_dir / src_raw.name
                 dst_raw = PhotoDispatcher._resolve_duplicate_name(dst_raw)
@@ -97,7 +102,8 @@ class PhotoDispatcher:
                 it.raw_path = dst_raw
                 raw_count += 1
 
-            manifest_entries.append(manifest_entry)
+            if manifest_entry["original_jpg"] or manifest_entry["original_raw"]:
+                manifest_entries.append(manifest_entry)
 
         # 3. 写入撤销清单 (Undo Manifest)，保障数据安全
         manifest_path = dest_dir / ".glint_undo_manifest.json"
@@ -130,12 +136,13 @@ class PhotoDispatcher:
         restored_raw = 0
 
         for entry in data.get("entries", []):
-            tgt_jpg = Path(entry["target_jpg"])
-            orig_jpg = Path(entry["original_jpg"])
-            if tgt_jpg.exists():
-                orig_jpg.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(tgt_jpg, orig_jpg)
-                restored_jpg += 1
+            if entry.get("target_jpg"):
+                tgt_jpg = Path(entry["target_jpg"])
+                orig_jpg = Path(entry["original_jpg"])
+                if tgt_jpg.exists():
+                    orig_jpg.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(tgt_jpg, orig_jpg)
+                    restored_jpg += 1
 
             if entry.get("target_raw"):
                 tgt_raw = Path(entry["target_raw"])

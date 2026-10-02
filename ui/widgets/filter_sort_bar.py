@@ -7,8 +7,9 @@ from pathlib import Path
 from typing import Dict, Any
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QWidget, QPushButton, QComboBox
+    QFrame, QHBoxLayout, QLabel, QWidget, QPushButton, QComboBox, QButtonGroup
 )
+from utils.i18n import t
 
 _ICONS_DIR = Path(__file__).resolve().parent.parent.parent / "assets" / "icons"
 _CHEVRON_SVG = str(_ICONS_DIR / "chevron_down.svg").replace("\\", "/")
@@ -120,7 +121,6 @@ class FilterSortHeaderBar(QFrame):
         self._init_ui()
 
     def _init_ui(self):
-        from PySide6.QtWidgets import QButtonGroup
         layout = QHBoxLayout(self)
         layout.setContentsMargins(12, 0, 12, 0)
         layout.setSpacing(10)
@@ -128,13 +128,14 @@ class FilterSortHeaderBar(QFrame):
         # -------------------------------------------------------------
         # 1. 状态过滤 (Status)
         # -------------------------------------------------------------
-        layout.addWidget(QLabel("状态"))
+        self.lbl_status = QLabel(t("filter.status"))
+        layout.addWidget(self.lbl_status)
         self.cmb_status = QComboBox()
         self.cmb_status.setFocusPolicy(Qt.NoFocus)
-        self.cmb_status.addItem("全部状态", "all")
-        self.cmb_status.addItem("仅看精选 ★", "selected")
-        self.cmb_status.addItem("仅看淘汰 !", "vetoed")
-        self.cmb_status.addItem("仅看待决 ?", "unpicked")
+        self.cmb_status.addItem(t("filter.all"), "all")
+        self.cmb_status.addItem(t("filter.picks_only"), "selected")
+        self.cmb_status.addItem(t("filter.rejects_only"), "vetoed")
+        self.cmb_status.addItem(t("filter.unpicked_only"), "unpicked")
         self.cmb_status.currentIndexChanged.connect(self._on_criteria_updated)
         layout.addWidget(self.cmb_status)
 
@@ -147,17 +148,18 @@ class FilterSortHeaderBar(QFrame):
         # -------------------------------------------------------------
         # 2. 三大排序方案 (时间 / 评分 / 精选淘汰优先)
         # -------------------------------------------------------------
-        layout.addWidget(QLabel("排序"))
+        self.lbl_sort = QLabel(t("filter.sort"))
+        layout.addWidget(self.lbl_sort)
         self.cmb_sort = QComboBox()
         self.cmb_sort.setFocusPolicy(Qt.NoFocus)
-        self.cmb_sort.addItem("AI 评分排序", "score")
-        self.cmb_sort.addItem("拍摄时间排序", "time")
-        self.cmb_sort.addItem("精选淘汰优先", "status")
+        self.cmb_sort.addItem(t("filter.sort_score"), "score")
+        self.cmb_sort.addItem(t("filter.sort_time"), "time")
+        self.cmb_sort.addItem(t("filter.sort_status"), "status")
         self.cmb_sort.currentIndexChanged.connect(self._on_sort_mode_changed)
         layout.addWidget(self.cmb_sort)
 
         # 升降序切换按钮 (精选淘汰优先模式下自动禁用并提示固定)
-        self.btn_direction = QPushButton("↓ 降序")
+        self.btn_direction = QPushButton(t("filter.desc"))
         self.btn_direction.setObjectName("btn_direction")
         self.btn_direction.setFocusPolicy(Qt.NoFocus)
         self.btn_direction.setCursor(Qt.PointingHandCursor)
@@ -175,11 +177,12 @@ class FilterSortHeaderBar(QFrame):
         # -------------------------------------------------------------
         # 3. 视图模式切换 (平铺并排 vs A/B 裁决) - 专业分段按钮组
         # -------------------------------------------------------------
-        layout.addWidget(QLabel("视图"))
+        self.lbl_view = QLabel(t("filter.view"))
+        layout.addWidget(self.lbl_view)
         self.view_btn_group = QButtonGroup(self)
         self.view_btn_group.setExclusive(True)
 
-        self.btn_view_adaptive = QPushButton("⊞ 并排平铺")
+        self.btn_view_adaptive = QPushButton("⊞ " + t("filter.view_grid"))
         self.btn_view_adaptive.setObjectName("btn_view_adaptive")
         self.btn_view_adaptive.setFocusPolicy(Qt.NoFocus)
         self.btn_view_adaptive.setCheckable(True)
@@ -188,7 +191,7 @@ class FilterSortHeaderBar(QFrame):
         self.view_btn_group.addButton(self.btn_view_adaptive, 0)
         layout.addWidget(self.btn_view_adaptive)
 
-        self.btn_view_ab = QPushButton("⇄ A/B 裁决")
+        self.btn_view_ab = QPushButton("⇄ " + t("filter.view_ab"))
         self.btn_view_ab.setObjectName("btn_view_ab")
         self.btn_view_ab.setFocusPolicy(Qt.NoFocus)
         self.btn_view_ab.setCheckable(True)
@@ -198,23 +201,59 @@ class FilterSortHeaderBar(QFrame):
 
         self.view_btn_group.idClicked.connect(lambda _: self._on_criteria_updated())
 
+    def retranslate_ui(self):
+        """即时刷新语言文案"""
+        self.lbl_status.setText(t("filter.status"))
+        current_status = self.cmb_status.currentData()
+        self.cmb_status.blockSignals(True)
+        self.cmb_status.clear()
+        self.cmb_status.addItem(t("filter.all"), "all")
+        self.cmb_status.addItem(t("filter.picks_only"), "selected")
+        self.cmb_status.addItem(t("filter.rejects_only"), "vetoed")
+        self.cmb_status.addItem(t("filter.unpicked_only"), "unpicked")
+        idx = self.cmb_status.findData(current_status)
+        if idx >= 0:
+            self.cmb_status.setCurrentIndex(idx)
+        self.cmb_status.blockSignals(False)
+
+        self.lbl_sort.setText(t("filter.sort"))
+        current_sort = self.cmb_sort.currentData()
+        self.cmb_sort.blockSignals(True)
+        self.cmb_sort.clear()
+        self.cmb_sort.addItem(t("filter.sort_score"), "score")
+        self.cmb_sort.addItem(t("filter.sort_time"), "time")
+        self.cmb_sort.addItem(t("filter.sort_status"), "status")
+        idx = self.cmb_sort.findData(current_sort)
+        if idx >= 0:
+            self.cmb_sort.setCurrentIndex(idx)
+        self.cmb_sort.blockSignals(False)
+
+        if current_sort == "status":
+            self.btn_direction.setText(t("filter.fixed"))
+        else:
+            self.btn_direction.setText(t("filter.asc") if self._sort_ascending else t("filter.desc"))
+
+        self.lbl_view.setText(t("filter.view"))
+        self.btn_view_adaptive.setText("⊞ " + t("filter.view_grid"))
+        self.btn_view_ab.setText("⇄ " + t("filter.view_ab"))
+
     def _on_sort_mode_changed(self):
         """当排序模式改变时，动态控制升降序按钮启用状态"""
         mode = self.cmb_sort.currentData()
         if mode == "status":
             # 精选淘汰优先无需升序或降序，自动禁用并展示固定指示
             self.btn_direction.setEnabled(False)
-            self.btn_direction.setText("— 固定")
+            self.btn_direction.setText(t("filter.fixed"))
         else:
             self.btn_direction.setEnabled(True)
-            self.btn_direction.setText("↑ 升序" if self._sort_ascending else "↓ 降序")
+            self.btn_direction.setText(t("filter.asc") if self._sort_ascending else t("filter.desc"))
 
         self._on_criteria_updated()
 
     def _on_toggle_direction(self):
         """切换升降序"""
         self._sort_ascending = not self._sort_ascending
-        self.btn_direction.setText("↑ 升序" if self._sort_ascending else "↓ 降序")
+        self.btn_direction.setText(t("filter.asc") if self._sort_ascending else t("filter.desc"))
         self._on_criteria_updated()
 
     def _on_criteria_updated(self):

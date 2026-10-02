@@ -10,6 +10,8 @@ from PySide6.QtWidgets import (
     QWidget, QHBoxLayout, QLabel, QPushButton, QButtonGroup, QFrame
 )
 
+from utils.i18n import t
+
 
 class ClusterModeButton(QPushButton):
     """单枚聚合模式按钮 (单色极简)"""
@@ -92,14 +94,14 @@ class ClusterToleranceWidget(QWidget):
         self.btn_group = QButtonGroup(self)
         self.btn_group.setExclusive(True)
 
-        self.btn_cons = ClusterModeButton("轻度去重", "conservative", self)
-        self.btn_cons.setToolTip("轻度去重：连拍分得更细，稍有微动即建新组，多留表情变化，防止漏片")
+        self.btn_cons = ClusterModeButton(t("setup.cluster_mild"), "conservative", self)
+        self.btn_cons.setToolTip(t("setup.cluster_mild_tip"))
 
-        self.btn_std = ClusterModeButton("标准", "standard", self)
-        self.btn_std.setToolTip("标准去重 (推荐)：兼顾动作与表情，人像客片日常平衡推荐")
+        self.btn_std = ClusterModeButton(t("setup.cluster_std"), "standard", self)
+        self.btn_std.setToolTip(t("setup.cluster_std_tip"))
 
-        self.btn_agg = ClusterModeButton("强力去重", "aggressive", self)
-        self.btn_agg.setToolTip("强力去重：同机位动作深度合并，快速去重，只挑顶尖大片")
+        self.btn_agg = ClusterModeButton(t("setup.cluster_heavy"), "aggressive", self)
+        self.btn_agg.setToolTip(t("setup.cluster_heavy_tip"))
 
         self.btn_group.addButton(self.btn_cons, 0)
         self.btn_group.addButton(self.btn_std, 1)
@@ -114,6 +116,15 @@ class ClusterToleranceWidget(QWidget):
         main_layout.addWidget(self.track_frame)
 
         self.set_mode(self.current_mode)
+
+    def retranslate_ui(self):
+        """动态刷新界面语言"""
+        self.btn_cons.lbl_title.setText(t("setup.cluster_mild"))
+        self.btn_cons.setToolTip(t("setup.cluster_mild_tip"))
+        self.btn_std.lbl_title.setText(t("setup.cluster_std"))
+        self.btn_std.setToolTip(t("setup.cluster_std_tip"))
+        self.btn_agg.lbl_title.setText(t("setup.cluster_heavy"))
+        self.btn_agg.setToolTip(t("setup.cluster_heavy_tip"))
 
     def _on_button_clicked(self, btn_id: int):
         mode_map = {0: "conservative", 1: "standard", 2: "aggressive"}
