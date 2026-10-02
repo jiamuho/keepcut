@@ -240,6 +240,7 @@ class MainWindow(QMainWindow):
         """顶部全局导航与操作栏 (Obsidian Neutral Studio 纯中性黑灰通透排布)"""
         self.toolbar = QToolBar()
         self.toolbar.setMovable(False)
+        self.toolbar.setIconSize(QSize(11, 11))
         self.addToolBar(self.toolbar)
 
         # 打开相册 / 更换文件夹 (商业级设计：全局常驻可见，支持 Ctrl+O 与最近历史下拉菜单)
