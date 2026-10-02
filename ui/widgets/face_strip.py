@@ -108,30 +108,29 @@ class FaceCardWidget(QFrame):
 
     def _update_badges(self):
         if self.item.is_vetoed:
-            self.status_label.setText(f"<font color='#f87171'><b>❌ {self.item.veto_reason}</b></font>")
+            self.status_label.setText(f"<font color='#a1a1aa'>✕ {self.item.veto_reason}</font>")
         else:
             face = self.item.primary_face
             sharp_val = int(face.sharpness) if face else 0
             open_pct = int(face.eye_openness * 100) if face else 0
             score = self.item.final_score
             self.status_label.setText(
-                f"<font color='#94a3b8'>锐度 {sharp_val}</font> | "
-                f"<font color='#60a5fa'>睁眼 {open_pct}%</font><br/>"
-                f"<font color='#34d399'><b>总分 {score:.1f}</b></font>"
+                f"<font color='#71717a'>锐度 {sharp_val} • 睁眼 {open_pct}%</font><br/>"
+                f"<font color='#e4e4e7'><b>总分 {score:.1f}</b></font>"
             )
 
     def _update_border(self):
         if self.item.is_selected:
             self.setStyleSheet(
-                "#face_card { background-color: #1e3a2f; border: 2px solid #10b981; border-radius: 8px; }"
+                "#face_card { background-color: #161820; border: 1.5px solid #3b82f6; border-radius: 4px; }"
             )
         elif self.item.is_vetoed:
             self.setStyleSheet(
-                "#face_card { background-color: #291e20; border: 1px solid #7f1d1d; border-radius: 8px; }"
+                "#face_card { background-color: #141315; border: 1px solid #281e20; border-radius: 4px; }"
             )
         else:
             self.setStyleSheet(
-                "#face_card { background-color: #202227; border: 1px solid #333640; border-radius: 8px; }"
+                "#face_card { background-color: #16161a; border: 1px solid #242429; border-radius: 4px; }"
             )
 
     def mousePressEvent(self, event):
