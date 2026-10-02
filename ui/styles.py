@@ -171,6 +171,12 @@ QStatusBar {
     font-size: 11px;
 }
 
+QStatusBar::item {
+    border: none;
+    padding: 0 4px;
+}
+
+
 /* 4px 极简悬浮圆角暗色微型滚动条 (完全融入中性灰背景) */
 QScrollBar:vertical {
     border: none;

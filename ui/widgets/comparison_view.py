@@ -85,6 +85,7 @@ class PhotoCardWidget(QFrame):
         self.item = item
         self.index = index
         self._raw_full_pixmap: Optional[QPixmap] = None
+        self._is_focused: bool = False
         self.setFixedWidth(380)
         self.setCursor(Qt.PointingHandCursor)
         self._init_ui()
@@ -336,12 +337,39 @@ class PhotoCardWidget(QFrame):
                     border-color: #64748b;
                 }
             """)
-            self.setStyleSheet("""
-                #photo_card {
-                    background-color: #171922;
-                    border: 1.5px solid #475569;
-                    border-radius: 4px;
+        if self._is_focused:
+            # 焦点游标白亮外框：指示当前处于键盘移动光标选中态
+            border_style = "border: 2px solid #e4e4e7;"
+        elif self.item.is_selected:
+            border_style = "border: 1.5px solid #475569;"
+        elif self.item.is_vetoed:
+            border_style = "border: 1px solid #29241c;"
+        else:
+            border_style = "border: 1px solid #202026;"
+
+        if self.item.is_selected:
+            self.badge_label.setText("<font color='#38bdf8'><b>★</b> 智能精选</font>")
+            self.toggle_btn.setText("取消精选")
+            self.toggle_btn.setStyleSheet("""
+                QPushButton {
+                    background-color: #1e2430;
+                    color: #93c5fd;
+                    border: 1px solid #2563eb;
+                    border-radius: 3px;
+                    padding: 2px 8px;
+                    font-size: 11px;
                 }
+                QPushButton:hover {
+                    background-color: #2a3242;
+                    border-color: #64748b;
+                }
+            """)
+            self.setStyleSheet(f"""
+                #photo_card {{
+                    background-color: #171922;
+                    {border_style}
+                    border-radius: 4px;
+                }}
             """)
         elif self.item.is_vetoed:
             self.badge_label.setText(f"<font color='#fde047'><b>!</b> {self.item.veto_reason}</font>")
@@ -360,12 +388,12 @@ class PhotoCardWidget(QFrame):
                     border-color: #5c4f30;
                 }
             """)
-            self.setStyleSheet("""
-                #photo_card {
+            self.setStyleSheet(f"""
+                #photo_card {{
                     background-color: #151416;
-                    border: 1px solid #29241c;
+                    {border_style}
                     border-radius: 4px;
-                }
+                }}
             """)
         else:
             self.badge_label.setText("<font color='#52525b'>待定</font>")
@@ -384,13 +412,18 @@ class PhotoCardWidget(QFrame):
                     color: #ffffff;
                 }
             """)
-            self.setStyleSheet("""
-                #photo_card {
+            self.setStyleSheet(f"""
+                #photo_card {{
                     background-color: #151518;
-                    border: 1px solid #202026;
+                    {border_style}
                     border-radius: 4px;
-                }
+                }}
             """)
+
+    def set_focused(self, focused: bool):
+        if self._is_focused != focused:
+            self._is_focused = focused
+            self.update_state_view()
 
     def _on_toggle(self):
         self.toggled.emit(self.item.stem)
@@ -420,6 +453,7 @@ class GroupComparisonWidget(QWidget):
         self.cards: List[PhotoCardWidget] = []
         self._page_index: int = 0
         self._cand_index: int = 0
+        self._focused_index: int = 0
         self._init_ui()
 
     @property
@@ -525,6 +559,7 @@ class GroupComparisonWidget(QWidget):
         if self._criteria.get("scope") == "all":
             self._page_index = 0
             self._cand_index = 0
+            self._focused_index = 0
             self._render_current_page()
 
     def apply_criteria(self, criteria: dict):
@@ -532,12 +567,14 @@ class GroupComparisonWidget(QWidget):
         self._criteria.update(criteria)
         self._page_index = 0
         self._cand_index = 0
+        self._focused_index = 0
         self._render_current_page()
 
     def load_group(self, group: Optional[BurstGroup]):
         self.current_group = group
         self._page_index = 0
         self._cand_index = 0
+        self._focused_index = 0
         self._render_current_page()
 
     def _get_display_items(self) -> List[ImageItem]:
@@ -588,7 +625,7 @@ class GroupComparisonWidget(QWidget):
         return items
 
     def _render_current_page(self):
-        """渲染当前分页卡片，支持自适应多图并排与专业 A/B 裁决模式"""
+        """渲染当前卡片流，支持自适应多图全景连续轨道与专业 A/B 裁决模式"""
         self.cards.clear()
 
         while self.h_layout.count():
@@ -624,7 +661,7 @@ class GroupComparisonWidget(QWidget):
                 self.btn_prev_page.hide()
                 self.btn_next_page.hide()
                 self.btn_promote.setEnabled(False)
-                page_text = "A/B 裁决模式  •  本组仅 1 张照片，无需对比"
+                page_text = "A/B 裁决  •  本组仅 1 张照片"
             else:
                 self.btn_prev_page.show()
                 self.btn_next_page.show()
@@ -637,40 +674,35 @@ class GroupComparisonWidget(QWidget):
                 self.btn_next_page.setText("下一候选 ▶")
                 self.btn_prev_page.setEnabled(self._cand_index > 0)
                 self.btn_next_page.setEnabled(self._cand_index < len(candidates) - 1)
-                page_text = f"A/B 裁决模式  •  候选 {self._cand_index + 1}/{len(candidates)}  •  [←/→] 切换候选  •  [空格/Enter] 设为标杆"
+                page_text = f"A/B 裁决  •  挑战者 {self._cand_index + 1}/{len(candidates)}"
 
             self.lbl_page_info.setText(page_text)
             self.viewport_info_changed.emit(page_text)
         else:
             self.btn_promote.hide()
-            self.btn_prev_page.setText("◀ 上一页")
-            self.btn_next_page.setText("下一页 ▶")
-
-            page_size = self.PAGE_SIZE
-            total_pages = (total_items + page_size - 1) // page_size
-            self._page_index = max(0, min(self._page_index, total_pages - 1))
-            start_idx = self._page_index * page_size
-            end_idx = min(total_items, start_idx + page_size)
-            items_to_render = items[start_idx:end_idx]
-
-            if total_items <= page_size:
+            if total_items <= 4:
                 self.btn_prev_page.hide()
                 self.btn_next_page.hide()
-                page_text = f"共 {total_items} 张照片  •  全部已载入视口  •  按 [1~{min(9, total_items)}] 切换精选"
             else:
                 self.btn_prev_page.show()
                 self.btn_next_page.show()
-                self.btn_prev_page.setEnabled(self._page_index > 0)
-                self.btn_next_page.setEnabled(self._page_index < total_pages - 1)
-                page_text = f"第 {self._page_index + 1} / {total_pages} 页  •  显示 {start_idx + 1}~{end_idx} 张 (共 {total_items} 张)"
+                self.btn_prev_page.setText("◀ 上一张")
+                self.btn_next_page.setText("下一张 ▶")
+                self.btn_prev_page.setEnabled(self._focused_index > 0)
+                self.btn_next_page.setEnabled(self._focused_index < total_items - 1)
 
+            # 全景连续流式画布：当前组所有照片平铺排列，彻底告别生硬分页断层
+            items_to_render = items
+            sel_cnt = sum(1 for it in items if it.is_selected)
+            sel_str = f"已精选 {sel_cnt} 张" if sel_cnt > 0 else "未精选"
+            page_text = f"本组 {total_items} 张  •  {sel_str}"
             self.lbl_page_info.setText(page_text)
             self.viewport_info_changed.emit(page_text)
 
         # 动态自适应计算卡片宽度
         cnt = len(items_to_render)
         viewport_w = self.scroll.viewport().width()
-        adaptive_w = 380
+        adaptive_w = 360
         if view_mode == "ab_compare" and cnt == 2 and viewport_w > 400:
             avail_w = viewport_w - 24 - 12
             adaptive_w = max(380, avail_w // 2)
@@ -678,6 +710,8 @@ class GroupComparisonWidget(QWidget):
             avail_w = viewport_w - 24 - (cnt - 1) * 12
             ideal_w = avail_w // cnt
             adaptive_w = max(320, min(560, ideal_w))
+
+        self._focused_index = max(0, min(self._focused_index, cnt - 1)) if cnt > 0 else 0
 
         for offset, it in enumerate(items_to_render):
             shortcut_num = offset + 1
@@ -707,11 +741,74 @@ class GroupComparisonWidget(QWidget):
                         border-radius: 3px;
                         padding: 1px 6px;
                     """)
-            card.toggled.connect(self._on_item_toggled)
+
+            card_pos = offset
+            def make_click_handler(pos):
+                def handler(stem):
+                    self._focused_index = pos
+                    self._update_card_focus()
+                    self._on_item_toggled(stem)
+                return handler
+
+            card.toggled.connect(make_click_handler(card_pos))
             self.h_layout.addWidget(card)
             self.cards.append(card)
 
-        self.scroll.horizontalScrollBar().setValue(0)
+        self._update_card_focus()
+        if view_mode == "ab_compare":
+            self.scroll.horizontalScrollBar().setValue(0)
+
+    def _update_card_focus(self):
+        """更新焦点卡片高亮与视口自动居中滚动"""
+        for idx, card in enumerate(self.cards):
+            card.set_focused(idx == self._focused_index)
+        if 0 <= self._focused_index < len(self.cards):
+            self.scroll.ensureWidgetVisible(self.cards[self._focused_index], 50, 0)
+        if not self.is_ab_mode and len(self.cards) > 4:
+            self.btn_prev_page.setEnabled(self._focused_index > 0)
+            self.btn_next_page.setEnabled(self._focused_index < len(self.cards) - 1)
+
+    def focus_next(self) -> bool:
+        """移动焦点游标到下一张卡片 (若在 A/B 模式则切换候选)"""
+        if self.is_ab_mode:
+            return self.next_candidate()
+        if self._focused_index < len(self.cards) - 1:
+            self._focused_index += 1
+            self._update_card_focus()
+            return True
+        return False
+
+    def focus_prev(self) -> bool:
+        """移动焦点游标到上一张卡片 (若在 A/B 模式则切换候选)"""
+        if self.is_ab_mode:
+            return self.prev_candidate()
+        if self._focused_index > 0:
+            self._focused_index -= 1
+            self._update_card_focus()
+            return True
+        return False
+
+    def toggle_focused_item(self):
+        """切换当前焦点卡片的精选状态 (若在 A/B 模式则晋级候选)"""
+        if self.is_ab_mode:
+            self.promote_candidate()
+        elif 0 <= self._focused_index < len(self.cards):
+            self.cards[self._focused_index]._on_toggle()
+
+    def clear_group_selections(self) -> int:
+        """清空当前组所有照片的精选状态"""
+        if not self.current_group:
+            return 0
+        cleared_count = 0
+        for it in self.current_group.items:
+            if it.is_selected:
+                it.is_selected = False
+                it.is_manually_modified = True
+                cleared_count += 1
+        if cleared_count > 0:
+            self.refresh_views()
+            self._render_current_page()
+        return cleared_count
 
     def next_candidate(self) -> bool:
         """在 A/B 裁决模式下轮换至下一个挑战者候选"""
@@ -773,30 +870,27 @@ class GroupComparisonWidget(QWidget):
                 adaptive_w = max(380, avail_w // 2)
                 for card in self.cards:
                     card.setFixedWidth(adaptive_w)
-            elif cnt > 0 and viewport_w > 400:
+            elif 0 < cnt <= 4 and viewport_w > 400:
                 avail_w = viewport_w - 24 - (cnt - 1) * 12
                 ideal_w = avail_w // cnt
                 adaptive_w = max(320, min(560, ideal_w))
                 for card in self.cards:
                     card.setFixedWidth(adaptive_w)
+            else:
+                for card in self.cards:
+                    card.setFixedWidth(360)
 
     def _on_prev_page(self):
         if self.is_ab_mode:
             self.prev_candidate()
         else:
-            if self._page_index > 0:
-                self._page_index -= 1
-                self._render_current_page()
+            self.focus_prev()
 
     def _on_next_page(self):
         if self.is_ab_mode:
             self.next_candidate()
         else:
-            items = self._get_display_items()
-            total_pages = (len(items) + self.PAGE_SIZE - 1) // self.PAGE_SIZE
-            if self._page_index < total_pages - 1:
-                self._page_index += 1
-                self._render_current_page()
+            self.focus_next()
 
     def update_card_state(self, stem: str):
         for card in self.cards:

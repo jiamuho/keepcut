@@ -116,7 +116,7 @@ def test_scenario_filter_widget(qapp):
 
 
 def test_in_place_toggle_and_pagination(qapp, tmp_path):
-    """测试核审工作区流式分页与原地极速刷新 (无卡顿重建)"""
+    """测试核审工作区全景连续流式画布、焦点游标移动与原地极速刷新 (无卡顿重建)"""
     from ui.widgets.comparison_view import GroupComparisonWidget
     from PIL import Image
     import numpy as np
@@ -132,22 +132,31 @@ def test_in_place_toggle_and_pagination(qapp, tmp_path):
     comp_view = GroupComparisonWidget()
     comp_view.load_group(group)
 
-    # 验证大容量分页自动唤起，且当前页最多渲染 10 张
+    # 验证全景流式画布自动载入全部 15 张照片，绝无分页截断遗漏
     assert not comp_view.pagination_bar.isHidden()
-    assert len(comp_view.cards) == 10
+    assert len(comp_view.cards) == 15
     assert comp_view.cards[0].item.stem == "P_00"
+
+    # 验证焦点游标移动 (focus_next / focus_prev)
+    assert comp_view._focused_index == 0
+    assert comp_view.cards[0]._is_focused is True
+    comp_view.focus_next()
+    assert comp_view._focused_index == 1
+    assert comp_view.cards[1]._is_focused is True
+    assert comp_view.cards[0]._is_focused is False
 
     # 验证原地刷新状态 (无需重新重建所有卡片)
     orig_card_id = id(comp_view.cards[0])
     items[0].is_selected = True
     comp_view.update_card_state("P_00")
     assert id(comp_view.cards[0]) == orig_card_id
-    assert "★ 已精选" in comp_view.cards[0].badge_label.text()
+    assert "智能精选" in comp_view.cards[0].badge_label.text()
 
-    # 验证下一页切换
-    comp_view._on_next_page()
-    assert len(comp_view.cards) == 5
-    assert comp_view.cards[0].item.stem == "P_10"
+    # 验证一键清空本组精选
+    cleared = comp_view.clear_group_selections()
+    assert cleared == 1
+    assert items[0].is_selected is False
+
 
 
 def test_cluster_tolerance_switcher_and_dynamic_reclustering(qapp, tmp_path):
@@ -489,6 +498,36 @@ def test_sidebar_mutual_exclusion_and_ab_workflow(qapp, tmp_path):
     window.keyPressEvent(esc_event)
     assert window.comp_view.is_ab_mode is False
     assert window.filter_sort_bar.btn_view_adaptive.isChecked() is True
+
+    # 6. 验证在并排平铺模式下，按方向键 ←/→ 移动焦点游标，且绝不误触发 A/B 模式
+    assert window.comp_view.is_ab_mode is False
+    assert window.comp_view._focused_index == 0
+    right_event = QKeyEvent(QEvent.KeyPress, Qt.Key_Right, Qt.NoModifier)
+    window.keyPressEvent(right_event)
+    assert window.comp_view._focused_index == 1
+    assert window.comp_view.is_ab_mode is False  # 绝对不会误入 A/B 模式！
+
+    left_event = QKeyEvent(QEvent.KeyPress, Qt.Key_Left, Qt.NoModifier)
+    window.keyPressEvent(left_event)
+    assert window.comp_view._focused_index == 0
+    assert window.comp_view.is_ab_mode is False
+
+    # 7. 验证空格键切换当前焦点照片的精选状态
+    curr_sel = window.comp_view.cards[0].item.is_selected
+    space_event = QKeyEvent(QEvent.KeyPress, Qt.Key_Space, Qt.NoModifier)
+    window.keyPressEvent(space_event)
+    assert window.comp_view.cards[0].item.is_selected != curr_sel
+
+    # 8. 验证快捷键 0 一键清空当前组全部精选
+    window.comp_view.cards[0].item.is_selected = True
+    key0_event = QKeyEvent(QEvent.KeyPress, Qt.Key_0, Qt.NoModifier)
+    window.keyPressEvent(key0_event)
+    assert not any(it.is_selected for it in window.active_group.items)
+
+    # 9. 验证状态栏文案纯净性：杜绝“全部已载入视口”与生硬格式
+    assert "全部已载入视口" not in window.lbl_viewport_info.text()
+    assert "未精选" in window.lbl_viewport_info.text() or "已精选" in window.lbl_viewport_info.text()
+
 
 
 

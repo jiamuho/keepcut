@@ -439,18 +439,19 @@ class MainWindow(QMainWindow):
         status_bar = QStatusBar()
         status_bar.setSizeGripEnabled(False)
         status_bar.setFixedHeight(24)
+        status_bar.setStyleSheet("QStatusBar::item { border: none; padding: 0 4px; }")
 
-        # 1. 左侧快捷键指南
-        shortcuts = QLabel("1~9 精选  •  ↑↓ 换组  •  Ctrl+Z 撤销")
-        shortcuts.setStyleSheet("color: #52525b; font-size: 10px; padding-left: 8px; border: none; background: transparent;")
-        status_bar.addWidget(shortcuts)
+        # 1. 左侧动态动作指南 (移除了重复冗余的 1~9，支持多模式动态切换)
+        self.lbl_shortcuts = QLabel("↑↓ 换组  •  ←→ 游标  •  [空格] 精选  •  [0] 清空精选  •  Ctrl+Z 撤回")
+        self.lbl_shortcuts.setStyleSheet("color: #71717a; font-size: 10px; padding-left: 8px; border: none; background: transparent;")
+        status_bar.addWidget(self.lbl_shortcuts)
 
-        # 2. 中间弹性视口状态与微型分页区 (消除原有双底栏叠加)
+        # 2. 中间弹性视口状态 (纯净资产与对决状态，无冗余废话)
         spacer1 = QWidget()
         spacer1.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         status_bar.addWidget(spacer1, 1)
 
-        self.lbl_viewport_info = QLabel("共 0 张照片  •  视口就绪")
+        self.lbl_viewport_info = QLabel("视口就绪")
         self.lbl_viewport_info.setStyleSheet("color: #71717a; font-size: 10px; font-weight: 400; border: none; background: transparent;")
         self.comp_view.viewport_info_changed.connect(self.lbl_viewport_info.setText)
         status_bar.addWidget(self.lbl_viewport_info)
@@ -722,6 +723,12 @@ class MainWindow(QMainWindow):
     def _on_criteria_changed(self, criteria: dict):
         """响应顶部筛选排序控制栏的变动 (状态、三大排序、视图模式)"""
         self.comp_view.apply_criteria(criteria)
+        if hasattr(self, 'lbl_shortcuts'):
+            if criteria.get("view_mode") == "ab_compare":
+                self.lbl_shortcuts.setText("←→ 换候选  •  空格 设为标杆  •  Esc 退出  •  ↑↓ 换组")
+            else:
+                self.lbl_shortcuts.setText("↑↓ 换组  •  ←→ 游标  •  [空格] 精选  •  [0] 清空精选  •  Ctrl+Z 撤回")
+
         if criteria.get("scope") == "all":
             self.lbl_status.setText(f"全局相册 ({len(self.items)} 张)")
         else:
@@ -848,9 +855,39 @@ class MainWindow(QMainWindow):
         dialog = PreferenceDialog(self.learner, self)
         dialog.exec()
 
+    def _on_clear_current_group_selections(self):
+        """快捷键 0 一键取消当前活动组所有照片的精选状态"""
+        if not self.active_group:
+            return
+        has_selected = any(it.is_selected for it in self.active_group.items)
+        if not has_selected:
+            return
+
+        for it in self.active_group.items:
+            if it.is_selected:
+                it.is_selected = False
+                it.is_manually_modified = True
+
+        self.comp_view.refresh_views()
+        self.comp_view._render_current_page()
+
+        curr_row = self.group_list.currentRow()
+        if 0 <= curr_row < self.group_list.count():
+            item = self.group_list.item(curr_row)
+            item.setText("")
+            item.setData(Qt.UserRole, f"组 {curr_row + 1:02d}    {self.active_group.count} 张    !    未精选")
+            row_widget = self._create_group_item_widget(curr_row + 1, self.active_group.count, 0)
+            self.group_list.setItemWidget(item, row_widget)
+
+        total_selected = sum(1 for it in self.items if it.is_selected)
+        total_vetoed = sum(1 for it in self.items if it.is_vetoed)
+        self.badge_selected.setText(f"精选: {total_selected}")
+        self.badge_vetoed.setText(f"淘汰: {total_vetoed}")
+        self.scenario_filter.update_counts(len(self.groups), total_selected, total_vetoed)
+
     def keyPressEvent(self, event):
-        """键盘快捷键支持 (支持并排平铺模式与 A/B 裁决模式无缝分流)"""
-        # A/B 裁决模式优先路由：左右切换候选，空格/回车设为标杆，Esc 退出返回平铺
+        """键盘快捷键支持 (全景流式平铺模式与 A/B 裁决模式无缝分流)"""
+        # 1. A/B 裁决模式专属快捷键
         if hasattr(self, 'comp_view') and self.comp_view.is_ab_mode:
             if event.key() == Qt.Key_Left:
                 self.comp_view.prev_candidate()
@@ -865,21 +902,54 @@ class MainWindow(QMainWindow):
                 if hasattr(self, 'filter_sort_bar'):
                     self.filter_sort_bar.set_view_mode("adaptive")
                 return
+            elif event.key() in (Qt.Key_Up, Qt.Key_PageUp):
+                curr = self.group_list.currentRow()
+                if curr > 0:
+                    self.group_list.setCurrentRow(curr - 1)
+                return
+            elif event.key() in (Qt.Key_Down, Qt.Key_PageDown):
+                curr = self.group_list.currentRow()
+                if curr < self.group_list.count() - 1:
+                    self.group_list.setCurrentRow(curr + 1)
+                return
 
-        if Qt.Key_1 <= event.key() <= Qt.Key_9:
+        # 2. 全景平铺模式快捷键
+        if event.key() == Qt.Key_0:
+            # 快捷键 0：清空当前组全部精选
+            self._on_clear_current_group_selections()
+            return
+        elif Qt.Key_1 <= event.key() <= Qt.Key_9:
+            # 快捷键 1~9：单键直达切换卡片
             num = event.key() - Qt.Key_0
             self.comp_view.trigger_shortcut(num)
-        elif event.key() in (Qt.Key_Left, Qt.Key_Up):
+            return
+        elif event.key() == Qt.Key_Left:
+            # 左箭头：焦点游标左移
+            self.comp_view.focus_prev()
+            return
+        elif event.key() == Qt.Key_Right:
+            # 右箭头：焦点游标右移
+            self.comp_view.focus_next()
+            return
+        elif event.key() in (Qt.Key_Space, Qt.Key_Return):
+            # 空格/回车：切换当前焦点照片的精选状态
+            self.comp_view.toggle_focused_item()
+            return
+        elif event.key() in (Qt.Key_Up, Qt.Key_PageUp):
+            # 垂直上下箭头：切换连拍组
             curr = self.group_list.currentRow()
             if curr > 0:
                 self.group_list.setCurrentRow(curr - 1)
-        elif event.key() in (Qt.Key_Right, Qt.Key_Down):
+            return
+        elif event.key() in (Qt.Key_Down, Qt.Key_PageDown):
             curr = self.group_list.currentRow()
             if curr < self.group_list.count() - 1:
                 self.group_list.setCurrentRow(curr + 1)
+            return
         elif event.key() == Qt.Key_Z and (event.modifiers() & Qt.ControlModifier):
             if self.btn_undo.isEnabled():
                 self._on_undo()
+            return
         else:
             super().keyPressEvent(event)
 

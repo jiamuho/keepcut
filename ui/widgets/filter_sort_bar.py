@@ -114,6 +114,7 @@ class FilterSortHeaderBar(QFrame):
         # -------------------------------------------------------------
         layout.addWidget(QLabel("状态"))
         self.cmb_status = QComboBox()
+        self.cmb_status.setFocusPolicy(Qt.NoFocus)
         self.cmb_status.addItem("全部状态", "all")
         self.cmb_status.addItem("仅看精选 ★", "selected")
         self.cmb_status.addItem("仅看淘汰 !", "vetoed")
@@ -132,6 +133,7 @@ class FilterSortHeaderBar(QFrame):
         # -------------------------------------------------------------
         layout.addWidget(QLabel("排序"))
         self.cmb_sort = QComboBox()
+        self.cmb_sort.setFocusPolicy(Qt.NoFocus)
         self.cmb_sort.addItem("AI 评分排序", "score")
         self.cmb_sort.addItem("拍摄时间排序", "time")
         self.cmb_sort.addItem("精选淘汰优先", "status")
@@ -141,6 +143,7 @@ class FilterSortHeaderBar(QFrame):
         # 升降序切换按钮 (精选淘汰优先模式下自动禁用并提示固定)
         self.btn_direction = QPushButton("↓ 降序")
         self.btn_direction.setObjectName("btn_direction")
+        self.btn_direction.setFocusPolicy(Qt.NoFocus)
         self.btn_direction.setCursor(Qt.PointingHandCursor)
         self.btn_direction.clicked.connect(self._on_toggle_direction)
         layout.addWidget(self.btn_direction)
@@ -162,6 +165,7 @@ class FilterSortHeaderBar(QFrame):
 
         self.btn_view_adaptive = QPushButton("⊞ 并排平铺")
         self.btn_view_adaptive.setObjectName("btn_view_adaptive")
+        self.btn_view_adaptive.setFocusPolicy(Qt.NoFocus)
         self.btn_view_adaptive.setCheckable(True)
         self.btn_view_adaptive.setChecked(True)
         self.btn_view_adaptive.setCursor(Qt.PointingHandCursor)
@@ -170,6 +174,7 @@ class FilterSortHeaderBar(QFrame):
 
         self.btn_view_ab = QPushButton("⇄ A/B 裁决")
         self.btn_view_ab.setObjectName("btn_view_ab")
+        self.btn_view_ab.setFocusPolicy(Qt.NoFocus)
         self.btn_view_ab.setCheckable(True)
         self.btn_view_ab.setCursor(Qt.PointingHandCursor)
         self.view_btn_group.addButton(self.btn_view_ab, 1)
