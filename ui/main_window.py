@@ -31,6 +31,7 @@ from learner.preference_learner import PreferenceLearner
 from ui.widgets.dashboard import ProjectSetupWidget
 from ui.widgets.comparison_view import GroupComparisonWidget
 from ui.widgets.scenario_filter import ScenarioFilterWidget
+from ui.widgets.filter_sort_bar import FilterSortHeaderBar
 from ui.widgets.face_strip import FaceStripWidget
 from ui.widgets.cluster_switcher import ClusterToleranceWidget
 from ui.styles import DARK_THEME_QSS
@@ -232,8 +233,8 @@ class MainWindow(QMainWindow):
         self.toolbar.setMovable(False)
         self.addToolBar(self.toolbar)
 
-        # 打开新相册 (启动时未载入相册前默认隐藏，杜绝初值逻辑荒谬)
-        self.btn_back_setup = QPushButton("打开新相册")
+        # 选择新文件夹 (启动时未载入相册前默认隐藏，载入及分析完成后常驻可见)
+        self.btn_back_setup = QPushButton("选择新文件夹")
         self.btn_open_album = self.btn_back_setup
         self.btn_back_setup.setVisible(False)
         self.btn_back_setup.setStyleSheet("""
@@ -411,29 +412,54 @@ class MainWindow(QMainWindow):
 
         self.workstation.addWidget(sidebar)
 
-        # 右侧主对比画布 (Loupe Survey View)
+        # 右侧主审核工作区 (顶部预留筛选排序栏 + 下方照片对比画布)
+        right_panel = QWidget()
+        right_layout = QVBoxLayout(right_panel)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(0)
+
+        # 1. 顶部筛选与排序控制栏 (36px 黄金工具栏规格，静候下一步具体功能设计)
+        self.filter_sort_bar = FilterSortHeaderBar(parent=right_panel)
+        right_layout.addWidget(self.filter_sort_bar)
+
+        # 2. 照片对比画布 (整体平移下移，占满剩余垂直空间)
         self.comp_view = GroupComparisonWidget()
         self.comp_view.item_selection_toggled.connect(self._on_item_toggle_requested)
-        self.workstation.addWidget(self.comp_view)
+        # 隐藏浮空双底栏，将视口与分页能力全面交由窗口统合单层底栏接管
+        self.comp_view.survey_dock.hide()
+        right_layout.addWidget(self.comp_view, 1)
+
+        self.workstation.addWidget(right_panel)
 
         self.workstation.setSizes([250, 1190])
 
     def _init_statusbar(self):
-        """极简静默底部栏 (高度22px，10px中性灰，大幅降低视觉存在感)"""
+        """极简统合单层底部栏 (高度24px，10px中性灰，集中展现快捷键、视口状态与组别)"""
         status_bar = QStatusBar()
         status_bar.setSizeGripEnabled(False)
-        status_bar.setFixedHeight(22)
+        status_bar.setFixedHeight(24)
 
+        # 1. 左侧快捷键指南
         shortcuts = QLabel("1~9 精选  •  ↑↓ 换组  •  Ctrl+Z 撤销")
         shortcuts.setStyleSheet("color: #52525b; font-size: 10px; padding-left: 8px; border: none; background: transparent;")
         status_bar.addWidget(shortcuts)
 
-        spacer = QWidget()
-        spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        status_bar.addWidget(spacer, 1)
+        # 2. 中间弹性视口状态与微型分页区 (消除原有双底栏叠加)
+        spacer1 = QWidget()
+        spacer1.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        status_bar.addWidget(spacer1, 1)
 
+        self.lbl_viewport_info = QLabel("共 0 张照片  •  视口就绪")
+        self.lbl_viewport_info.setStyleSheet("color: #71717a; font-size: 10px; font-weight: 400; border: none; background: transparent;")
+        status_bar.addWidget(self.lbl_viewport_info)
+
+        spacer2 = QWidget()
+        spacer2.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        status_bar.addWidget(spacer2, 1)
+
+        # 3. 右侧当前组指示器
         self.lbl_status = QLabel("就绪")
-        self.lbl_status.setStyleSheet("color: #52525b; font-size: 10px; padding-right: 8px; border: none; background: transparent;")
+        self.lbl_status.setStyleSheet("color: #71717a; font-size: 10px; padding-right: 12px; border: none; background: transparent;")
         status_bar.addPermanentWidget(self.lbl_status)
 
         self.setStatusBar(status_bar)
@@ -578,6 +604,8 @@ class MainWindow(QMainWindow):
         # 切换进入专业审核工作台
         self.stack.setCurrentIndex(1)
         self.btn_dispatch.setEnabled(True)
+        self.btn_back_setup.setVisible(True)
+        self.btn_back_setup.setText("选择新文件夹")
 
         # 刷新统计标签
         total_selected = sum(1 for it in items if it.is_selected)
@@ -631,23 +659,24 @@ class MainWindow(QMainWindow):
         layout.addWidget(lbl_dot)
 
         pick_str = f"★ {sel_cnt}" if sel_cnt > 0 else "无"
-        pick_color = "#fbbf24" if sel_cnt > 0 else "#fde047"
+        pick_color = "#cbd5e1" if sel_cnt > 0 else "#52525b"
         lbl_pick = QLabel(pick_str)
         lbl_pick.setFixedWidth(36)
         lbl_pick.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        lbl_pick.setStyleSheet(f"color: {pick_color}; font-size: 11px; font-weight: 500; background: transparent;")
+        lbl_pick.setStyleSheet(f"color: {pick_color}; font-size: 11px; font-weight: {'500' if sel_cnt > 0 else '400'}; background: transparent;")
         layout.addWidget(lbl_pick)
 
         return widget
 
     def _refresh_group_list(self):
-        """刷新侧边栏连拍组列表项 (定宽四列对齐，未精选显示无)"""
+        """刷新侧边栏连拍组列表项 (定宽四列对齐，置空原生文本消除重叠重影，未精选暗灰显示无)"""
         self.group_list.clear()
         for idx, g in enumerate(self.groups, start=1):
             sel_cnt = len(g.selected_items)
             pick_str = f"★ {sel_cnt}" if sel_cnt > 0 else "无"
             item_text = f"连拍组 {idx:02d}    {g.count} 张    •    {pick_str}"
-            lw_item = QListWidgetItem(item_text)
+            lw_item = QListWidgetItem("")
+            lw_item.setData(Qt.UserRole, item_text)
             lw_item.setSizeHint(QSize(220, 28))
             self.group_list.addItem(lw_item)
             row_widget = self._create_group_item_widget(idx, g.count, sel_cnt)
@@ -665,17 +694,21 @@ class MainWindow(QMainWindow):
             selected_items = [it for it in self.items if it.is_selected]
             self.active_group = BurstGroup(group_id="SELECTED", items=selected_items)
             self.comp_view.load_group(self.active_group)
+            self.lbl_viewport_info.setText(f"精选共 {len(selected_items)} 张照片  •  全部已载入视口")
         elif row == 2:  # 仅看淘汰废片
             self.current_filter_mode = "vetoed"
             vetoed_items = [it for it in self.items if it.is_vetoed]
             self.active_group = BurstGroup(group_id="VETOED", items=vetoed_items)
             self.comp_view.load_group(self.active_group)
+            self.lbl_viewport_info.setText(f"淘汰共 {len(vetoed_items)} 张照片  •  全部已载入视口")
 
     def _on_group_selected(self, row: int):
         if 0 <= row < len(self.groups):
             self.active_group = self.groups[row]
             self.comp_view.load_group(self.active_group)
             self.lbl_status.setText(f"组 {row + 1:02d} / {len(self.groups):02d}")
+            total_items = len(self.active_group.items)
+            self.lbl_viewport_info.setText(f"共 {total_items} 张照片  •  全部已载入视口")
 
     def _on_item_toggle_requested(self, stem: str):
         """用户点击或按快捷键切换精选状态 (原地极速响应，0ms 卡顿)"""
@@ -711,7 +744,8 @@ class MainWindow(QMainWindow):
             sel_cnt = len(self.active_group.selected_items)
             pick_str = f"★ {sel_cnt}" if sel_cnt > 0 else "无"
             item = self.group_list.item(curr_row)
-            item.setText(f"连拍组 {curr_row + 1:02d}    {self.active_group.count} 张    •    {pick_str}")
+            item.setText("")
+            item.setData(Qt.UserRole, f"连拍组 {curr_row + 1:02d}    {self.active_group.count} 张    •    {pick_str}")
             row_widget = self._create_group_item_widget(curr_row + 1, self.active_group.count, sel_cnt)
             self.group_list.setItemWidget(item, row_widget)
 

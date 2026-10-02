@@ -24,9 +24,19 @@ class ScenarioCollectionItem(QPushButton):
         layout.setContentsMargins(10, 0, 10, 0)
         layout.setSpacing(6)
 
-        prefix = f"{prefix_symbol} " if prefix_symbol else ""
+        self.prefix_symbol = prefix_symbol
+        self.raw_title = title
+        if prefix_symbol == "!":
+            prefix = "<font color='#fde047'><b>!</b></font> "
+        elif prefix_symbol == "★":
+            prefix = "<font color='#94a3b8'>★</font> "
+        elif prefix_symbol:
+            prefix = f"{prefix_symbol} "
+        else:
+            prefix = ""
+
         self.lbl_title = QLabel(f"{prefix}{title}")
-        self.lbl_title.setStyleSheet("background: transparent; font-size: 12px; font-weight: 400; border: none;")
+        self.lbl_title.setStyleSheet("background: transparent; font-size: 12px; font-weight: 400; border: none; color: #a1a1aa;")
         layout.addWidget(self.lbl_title)
 
         layout.addStretch()
@@ -91,7 +101,7 @@ class ScenarioFilterWidget(QWidget):
 
         self.card_all = ScenarioCollectionItem("", "全部照片", self)
         self.card_selected = ScenarioCollectionItem("★", "智能精选", self)
-        self.card_vetoed = ScenarioCollectionItem("✕", "淘汰照片", self)
+        self.card_vetoed = ScenarioCollectionItem("!", "淘汰照片", self)
 
         self.btn_group.addButton(self.card_all, 0)
         self.btn_group.addButton(self.card_selected, 1)

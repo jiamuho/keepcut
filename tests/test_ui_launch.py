@@ -4,7 +4,8 @@
 
 from pathlib import Path
 import pytest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication, QLabel
 
 from core.data_models import ImageItem, BurstGroup, FaceMetric
 from ui.main_window import MainWindow
@@ -59,7 +60,10 @@ def test_commercial_state_transitions(qapp, tmp_path):
     assert len(window.groups) == 2
     assert window.btn_dispatch.isEnabled() is True
     assert window.group_list.count() == 2
-    assert "连拍组 01" in window.group_list.item(0).text()
+    item0 = window.group_list.item(0)
+    widget0 = window.group_list.itemWidget(item0)
+    item_str = widget0.findChild(QLabel).text() if widget0 else (item0.data(Qt.UserRole) or item0.text())
+    assert "连拍组 01" in item_str
 
 
 def test_photo_card_widget_back_view_layout(qapp, tmp_path):
@@ -274,9 +278,10 @@ def test_v2_2_ui_refinements_and_workflow_guards(qapp, tmp_path):
     card_raw = PhotoCardWidget(it_raw, index=2)
     assert card_raw.lbl_score_summary.text() == "RAW+CR3"
 
-    # 3. 验证主窗口初始状态下工具栏【打开新相册】被隐藏，避免启动认知干扰
+    # 3. 验证主窗口工具栏【选择新文件夹】语义及初始隐藏
     window = MainWindow()
     assert window.btn_open_album.isHidden()
+    assert window.btn_open_album.text() == "选择新文件夹"
     assert window.statusBar().maximumHeight() <= 24
 
     # 4. 验证选片完成后，若进入配置页能通过【返回选片结果】安全返回工作台
@@ -285,15 +290,23 @@ def test_v2_2_ui_refinements_and_workflow_guards(qapp, tmp_path):
     window.setup_view.return_workstation_clicked.emit()
     assert window.stack.currentIndex() == 1  # 成功回到工作台
 
-    # 5. 验证侧边栏固定宽度四列与未精选显示【无】
+    # 5. 验证侧边栏固定宽度四列、置空原生文本消除重影、及未精选暗石灰【无】
     g_unpicked = BurstGroup(group_id="GRP_UNPICKED", items=[it])
     window.groups = [g_unpicked]
     window._refresh_group_list()
     assert window.group_list.count() == 1
+    assert window.group_list.item(0).text() == ""  # 原生文本必须置空以消除重叠重影
     item_widget = window.group_list.itemWidget(window.group_list.item(0))
     assert item_widget is not None
-    # 查找未精选标签
     unpicked_lbl = item_widget.findChildren(object)[-1]  # 最后一个为 pick 状态标签
     assert "无" in unpicked_lbl.text()
+    assert "#52525b" in unpicked_lbl.styleSheet()
+
+    # 6. 验证顶部筛选排序预留栏已装配至右侧工作区 (36px 黄金规格)
+    assert hasattr(window, "filter_sort_bar")
+    assert window.filter_sort_bar.height() == 36
+
+    # 7. 验证侧边栏分类集淘汰符号为低饱和感叹号 (!)
+    assert "!" in window.scenario_filter.card_vetoed.lbl_title.text()
 
 
