@@ -287,11 +287,12 @@ def test_v2_2_ui_refinements_and_workflow_guards(qapp, tmp_path):
     card_raw = PhotoCardWidget(it_raw, index=2)
     assert card_raw.lbl_score_summary.text() == "RAW+CR3"
 
-    # 3. 验证主窗口工具栏【选择新文件夹】语义及初始隐藏
+    # 3. 验证主窗口工具栏【打开相册】商业级常驻入口及状态栏规格
     window = MainWindow()
-    assert window.btn_open_album.isHidden()
-    assert window.btn_open_album.text() == "选择新文件夹"
+    assert not window.btn_open_album.isHidden()
+    assert "打开相册" in window.btn_open_album.text()
     assert window.statusBar().maximumHeight() <= 24
+    assert window.btn_sidebar_change is not None
 
     # 4. 验证选片完成后，若进入配置页能通过【返回选片结果】安全返回工作台
     window.setup_view.set_has_analyzed_results(True)
@@ -499,17 +500,19 @@ def test_sidebar_mutual_exclusion_and_ab_workflow(qapp, tmp_path):
     assert window.comp_view.is_ab_mode is False
     assert window.filter_sort_bar.btn_view_adaptive.isChecked() is True
 
-    # 6. 验证在并排平铺模式下，按方向键 ←/→ 移动焦点游标，且绝不误触发 A/B 模式
+    # 6. 验证在并排平铺模式下，按方向键 ←/→ 切换连拍组，且绝不误触发 A/B 模式
     assert window.comp_view.is_ab_mode is False
-    assert window.comp_view._focused_index == 0
-    right_event = QKeyEvent(QEvent.KeyPress, Qt.Key_Right, Qt.NoModifier)
-    window.keyPressEvent(right_event)
-    assert window.comp_view._focused_index == 1
-    assert window.comp_view.is_ab_mode is False  # 绝对不会误入 A/B 模式！
-
+    assert window.group_list.currentRow() == 1
+    # 向左切回第 0 组
     left_event = QKeyEvent(QEvent.KeyPress, Qt.Key_Left, Qt.NoModifier)
     window.keyPressEvent(left_event)
-    assert window.comp_view._focused_index == 0
+    assert window.group_list.currentRow() == 0
+    assert window.comp_view.is_ab_mode is False  # 绝对不会误入 A/B 模式！
+
+    # 向右切换到第 1 组
+    right_event = QKeyEvent(QEvent.KeyPress, Qt.Key_Right, Qt.NoModifier)
+    window.keyPressEvent(right_event)
+    assert window.group_list.currentRow() == 1
     assert window.comp_view.is_ab_mode is False
 
     # 7. 验证空格键切换当前焦点照片的精选状态
@@ -527,6 +530,99 @@ def test_sidebar_mutual_exclusion_and_ab_workflow(qapp, tmp_path):
     # 9. 验证状态栏文案纯净性：杜绝“全部已载入视口”与生硬格式
     assert "全部已载入视口" not in window.lbl_viewport_info.text()
     assert "未精选" in window.lbl_viewport_info.text() or "已精选" in window.lbl_viewport_info.text()
+
+
+def test_commercial_folder_switching_and_recent_menu(qapp, tmp_path):
+    """测试商业级相册更换与最近相册菜单、无损安全切换"""
+    window = MainWindow()
+
+    # 1. 顶栏相册按钮常驻可见，初始为【📁 打开相册】
+    assert not window.btn_open_folder.isHidden()
+    assert "打开相册" in window.btn_open_folder.text()
+
+    # 2. 侧边栏相册目录卡片与更换按钮列装
+    assert hasattr(window, "catalog_card")
+    assert hasattr(window, "lbl_sidebar_folder_name")
+    assert hasattr(window, "btn_sidebar_change")
+    assert window.btn_sidebar_change.text() == "更换"
+
+    # 3. 最近相册菜单功能测试
+    folder_a = tmp_path / "Album_A"
+    folder_a.mkdir()
+    window._add_recent_folder(folder_a)
+    recent = window._get_recent_folders()
+    assert str(folder_a.resolve()) in recent
+    assert window.recent_menu.actions()[0].text() == "📁 选择其他文件夹... (Ctrl+O)"
+
+    # 4. 模拟第一批次分析完成（停留在工作台）
+    p1 = folder_a / "IMG_0001.jpg"
+    p1.touch()
+    it1 = ImageItem(stem="IMG_0001", jpg_path=p1)
+    it1.is_selected = True
+    g1 = BurstGroup(group_id="G1", items=[it1])
+    window.current_folder = folder_a
+    window._on_analysis_finished([it1], [g1])
+
+    assert window.stack.currentIndex() == 1
+    assert "更换相册" in window.btn_open_folder.text()
+    assert window.lbl_sidebar_folder_name.text() == folder_a.name
+
+    # 5. 安全切换：载入第二相册 Album_B，但未启动分析前，上一批次结果零破坏
+    folder_b = tmp_path / "Album_B"
+    folder_b.mkdir()
+    p2 = folder_b / "IMG_0002.jpg"
+    p2.touch()
+    it2 = ImageItem(stem="IMG_0002", jpg_path=p2)
+
+    window.pending_folder = folder_b
+    window._on_scan_finished([it2], "")
+    # 验证：进入配置页展示 Album_B，但上一批次 window.groups 绝不被提前破坏清空
+    assert window.stack.currentIndex() == 0
+    assert len(window.groups) == 1
+    assert window.groups[0].items[0].stem == "IMG_0001"
+    assert not window.setup_view.btn_return_workstation.isHidden()
+
+    # 6. 点击【返回选片结果】，零损失返回上一相册工作台
+    window._on_return_to_workstation()
+    assert window.stack.currentIndex() == 1
+    assert len(window.groups) == 1
+    assert window.lbl_album_title.text() == folder_a.name
+    assert window.lbl_sidebar_folder_name.text() == folder_a.name
+
+    # 7. 清理最近打开历史
+    window._on_clear_recent_history()
+    assert len(window._get_recent_folders()) == 0
+
+
+def test_scroll_area_no_focus_and_clean_card_border(qapp, tmp_path):
+    """测试视口焦点禁用（根治滑块拦截）、纯净 Obsidian 卡片边框（消除突兀白框）与真实状态栏指南"""
+    window = MainWindow()
+
+    # 1. 视口与容器强焦点禁用，确保按键直通主窗口
+    assert window.comp_view.scroll.focusPolicy() == Qt.NoFocus
+    assert window.comp_view.container.focusPolicy() == Qt.NoFocus
+
+    # 2. 卡片边框无白框（消除 #e4e4e7 突兀游标）
+    p = tmp_path / "CARD_TEST.jpg"
+    p.touch()
+    it = ImageItem(stem="CARD_TEST", jpg_path=p)
+    card = PhotoCardWidget(it, index=1)
+    card.set_focused(True)
+    assert "#e4e4e7" not in card.styleSheet()
+
+    # 3. 状态栏指南文字真实诚实（杜绝 Ctrl+Z 与游标虚标）
+    guide_text = window.lbl_shortcuts.text()
+    assert "Ctrl+Z" not in guide_text
+    assert "游标" not in guide_text
+    assert "1~9 精选/取消" in guide_text
+
+    # 4. 切换到 A/B 裁决模式时的状态栏动态更新
+    window.filter_sort_bar.set_view_mode("ab_compare")
+    ab_guide_text = window.lbl_shortcuts.text()
+    assert "Ctrl+Z" not in ab_guide_text
+    assert "空格 设为标杆" in ab_guide_text
+    assert "←→ 切换候选" in ab_guide_text
+
 
 
 

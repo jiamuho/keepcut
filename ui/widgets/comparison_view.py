@@ -337,10 +337,7 @@ class PhotoCardWidget(QFrame):
                     border-color: #64748b;
                 }
             """)
-        if self._is_focused:
-            # 焦点游标白亮外框：指示当前处于键盘移动光标选中态
-            border_style = "border: 2px solid #e4e4e7;"
-        elif self.item.is_selected:
+        if self.item.is_selected:
             border_style = "border: 1.5px solid #475569;"
         elif self.item.is_vetoed:
             border_style = "border: 1px solid #29241c;"
@@ -421,9 +418,7 @@ class PhotoCardWidget(QFrame):
             """)
 
     def set_focused(self, focused: bool):
-        if self._is_focused != focused:
-            self._is_focused = focused
-            self.update_state_view()
+        self._is_focused = focused
 
     def _on_toggle(self):
         self.toggled.emit(self.item.stem)
@@ -466,12 +461,14 @@ class GroupComparisonWidget(QWidget):
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(0)
 
-        # 1. 横向滚动视口 (占据主空间，顶部始终贴合顶部边框，绝对零跳跃)
+        # 1. 横向滚动视口 (占据主空间，显式禁用焦点，彻底终结滑块拦截键盘方向键)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
+        self.scroll.setFocusPolicy(Qt.NoFocus)
         self.scroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")
 
         self.container = QWidget()
+        self.container.setFocusPolicy(Qt.NoFocus)
         self.h_layout = QHBoxLayout(self.container)
         self.h_layout.setContentsMargins(12, 12, 12, 12)
         self.h_layout.setSpacing(12)

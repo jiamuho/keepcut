@@ -12,12 +12,14 @@ import tempfile
 import time
 from pathlib import Path
 from typing import List, Optional, Dict
-from PySide6.QtCore import Qt, QThread, Signal, Slot, QSize
+from PySide6.QtCore import Qt, QThread, Signal, Slot, QSize, QSettings
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QSplitter,
     QListWidget, QListWidgetItem, QPushButton, QLabel, QComboBox,
     QProgressBar, QFileDialog, QMessageBox, QStatusBar, QToolBar,
-    QDialog, QStackedWidget, QFrame, QFormLayout, QSizePolicy
+    QDialog, QStackedWidget, QFrame, QFormLayout, QSizePolicy,
+    QToolButton, QMenu
 )
 
 from core.data_models import ImageItem, BurstGroup
@@ -233,12 +235,14 @@ class MainWindow(QMainWindow):
         self.toolbar.setMovable(False)
         self.addToolBar(self.toolbar)
 
-        # 选择新文件夹 (启动时未载入相册前默认隐藏，载入及分析完成后常驻可见)
-        self.btn_back_setup = QPushButton("选择新文件夹")
-        self.btn_open_album = self.btn_back_setup
-        self.btn_back_setup.setVisible(False)
-        self.btn_back_setup.setStyleSheet("""
-            QPushButton {
+        # 打开相册 / 更换文件夹 (商业级设计：全局常驻可见，支持 Ctrl+O 与最近历史下拉菜单)
+        self.btn_open_folder = QToolButton()
+        self.btn_open_folder.setText("📁 打开相册")
+        self.btn_open_folder.setToolTip("打开相册文件夹 (Ctrl+O)")
+        self.btn_open_folder.setPopupMode(QToolButton.MenuButtonPopup)
+        self.btn_open_folder.setFocusPolicy(Qt.NoFocus)
+        self.btn_open_folder.setStyleSheet("""
+            QToolButton {
                 background-color: #1a1a1f;
                 color: #d4d4d8;
                 border: 1px solid #28282e;
@@ -247,14 +251,53 @@ class MainWindow(QMainWindow):
                 font-size: 11px;
                 font-weight: 500;
             }
-            QPushButton:hover {
+            QToolButton:hover {
                 background-color: #24242c;
                 border-color: #3f3f46;
                 color: #ffffff;
             }
+            QToolButton::menu-button {
+                border-left: 1px solid #28282e;
+                width: 14px;
+            }
         """)
-        self.btn_back_setup.clicked.connect(self._on_back_to_setup)
-        self.toolbar.addWidget(self.btn_back_setup)
+        self.recent_menu = QMenu(self)
+        self.recent_menu.setStyleSheet("""
+            QMenu {
+                background-color: #161619;
+                color: #e4e4e7;
+                border: 1px solid #28282e;
+                padding: 4px;
+                font-size: 11px;
+            }
+            QMenu::item {
+                padding: 5px 16px 5px 12px;
+                border-radius: 2px;
+            }
+            QMenu::item:selected {
+                background-color: #222228;
+                color: #ffffff;
+            }
+            QMenu::separator {
+                height: 1px;
+                background-color: #242429;
+                margin: 4px 2px;
+            }
+        """)
+        self.btn_open_folder.setMenu(self.recent_menu)
+        self.btn_open_folder.clicked.connect(self._on_browse_folder)
+        self.toolbar.addWidget(self.btn_open_folder)
+        self.btn_open_folder.show()
+
+        # 兼容现有属性引用
+        self.btn_back_setup = self.btn_open_folder
+        self.btn_open_album = self.btn_open_folder
+
+        # 全局 Ctrl+O 快捷键
+        self.shortcut_open = QShortcut(QKeySequence("Ctrl+O"), self)
+        self.shortcut_open.activated.connect(self._on_browse_folder)
+
+        self._update_recent_menu()
 
         self.toolbar.addSeparator()
 
@@ -371,6 +414,58 @@ class MainWindow(QMainWindow):
         sidebar_layout.setContentsMargins(8, 8, 8, 8)
         sidebar_layout.setSpacing(6)
 
+        # 0. 相册目录 CATALOG (商业级设计：常驻指示当前所在目录并提供一键更换)
+        catalog_header = QLabel("相册目录  CATALOG")
+        catalog_header.setStyleSheet("color: #71717a; font-size: 10px; font-weight: 600; letter-spacing: 1px; padding-left: 2px;")
+        sidebar_layout.addWidget(catalog_header)
+
+        self.catalog_card = QFrame()
+        self.catalog_card.setStyleSheet("""
+            QFrame {
+                background-color: #141418;
+                border: 1px solid #202026;
+                border-radius: 4px;
+            }
+        """)
+        catalog_layout = QHBoxLayout(self.catalog_card)
+        catalog_layout.setContentsMargins(8, 5, 8, 5)
+        catalog_layout.setSpacing(6)
+
+        self.lbl_sidebar_folder_name = QLabel("当前相册")
+        self.lbl_sidebar_folder_name.setStyleSheet("color: #e4e4e7; font-size: 11px; font-weight: 600; background: transparent; border: none;")
+        self.lbl_sidebar_folder_name.setToolTip("当前照片所在目录")
+        catalog_layout.addWidget(self.lbl_sidebar_folder_name, 1)
+
+        self.btn_sidebar_change = QPushButton("更换")
+        self.btn_sidebar_change.setFocusPolicy(Qt.NoFocus)
+        self.btn_sidebar_change.setCursor(Qt.PointingHandCursor)
+        self.btn_sidebar_change.setStyleSheet("""
+            QPushButton {
+                background-color: #1c1c22;
+                color: #a1a1aa;
+                border: 1px solid #2a2a32;
+                border-radius: 3px;
+                padding: 2px 8px;
+                font-size: 10px;
+                font-weight: 500;
+            }
+            QPushButton:hover {
+                background-color: #272730;
+                color: #ffffff;
+                border-color: #3f3f46;
+            }
+        """)
+        self.btn_sidebar_change.clicked.connect(self._on_browse_folder)
+        catalog_layout.addWidget(self.btn_sidebar_change)
+
+        sidebar_layout.addWidget(self.catalog_card)
+
+        # 细微分割线
+        sep0 = QFrame()
+        sep0.setFrameShape(QFrame.HLine)
+        sep0.setStyleSheet("background-color: #1e1e22; max-height: 1px; border: none; margin: 4px 0;")
+        sidebar_layout.addWidget(sep0)
+
         # 1. 视图范围 (全部 / 精选 / 淘汰)
         filter_header = QLabel("视图  VIEWS")
         filter_header.setStyleSheet("color: #71717a; font-size: 10px; font-weight: 600; letter-spacing: 1px; padding-left: 2px;")
@@ -441,8 +536,8 @@ class MainWindow(QMainWindow):
         status_bar.setFixedHeight(24)
         status_bar.setStyleSheet("QStatusBar::item { border: none; padding: 0 4px; }")
 
-        # 1. 左侧动态动作指南 (移除了重复冗余的 1~9，支持多模式动态切换)
-        self.lbl_shortcuts = QLabel("↑↓ 换组  •  ←→ 游标  •  [空格] 精选  •  [0] 清空精选  •  Ctrl+Z 撤回")
+        # 1. 左侧动态动作指南 (真实诚实无虚标，支持平铺与 A/B 对比模式动态切换)
+        self.lbl_shortcuts = QLabel("1~9 精选/取消  •  0 清空本组  •  ↑↓/←→ 切换连拍组")
         self.lbl_shortcuts.setStyleSheet("color: #71717a; font-size: 10px; padding-left: 8px; border: none; background: transparent;")
         status_bar.addWidget(self.lbl_shortcuts)
 
@@ -479,6 +574,63 @@ class MainWindow(QMainWindow):
                 self._load_folder(folder)
                 break
 
+    def _get_recent_folders(self) -> List[str]:
+        settings = QSettings("PhotoSelector", "PhotoSelector")
+        recent = settings.value("recent_folders", [])
+        if isinstance(recent, str):
+            recent = [recent] if recent else []
+        elif not isinstance(recent, list):
+            recent = list(recent) if recent else []
+        valid = []
+        for p in recent:
+            if isinstance(p, str) and Path(p).is_dir() and p not in valid:
+                valid.append(p)
+        return valid
+
+    def _add_recent_folder(self, folder: Path):
+        recent = self._get_recent_folders()
+        folder_str = str(folder.resolve())
+        if folder_str in recent:
+            recent.remove(folder_str)
+        recent.insert(0, folder_str)
+        recent = recent[:8]
+        settings = QSettings("PhotoSelector", "PhotoSelector")
+        settings.setValue("recent_folders", recent)
+        self._update_recent_menu()
+
+    def _update_recent_menu(self):
+        if not hasattr(self, "recent_menu"):
+            return
+        self.recent_menu.clear()
+        act_browse = self.recent_menu.addAction("📁 选择其他文件夹... (Ctrl+O)")
+        act_browse.triggered.connect(self._on_browse_folder)
+        self.recent_menu.addSeparator()
+
+        recent = self._get_recent_folders()
+        if not recent:
+            act_empty = self.recent_menu.addAction("(暂无最近打开历史)")
+            act_empty.setEnabled(False)
+        else:
+            recent_header = self.recent_menu.addAction("最近打开的相册:")
+            recent_header.setEnabled(False)
+            for path_str in recent:
+                p = Path(path_str)
+                name = p.name or path_str
+                action = self.recent_menu.addAction(f"  {name}  ({path_str})")
+                action.setToolTip(path_str)
+                def make_open_handler(target_path):
+                    return lambda: self._load_folder(target_path)
+                action.triggered.connect(make_open_handler(p))
+
+            self.recent_menu.addSeparator()
+            act_clear = self.recent_menu.addAction("清除历史记录")
+            act_clear.triggered.connect(self._on_clear_recent_history)
+
+    def _on_clear_recent_history(self):
+        settings = QSettings("PhotoSelector", "PhotoSelector")
+        settings.remove("recent_folders")
+        self._update_recent_menu()
+
     def _on_browse_folder(self):
         folder = QFileDialog.getExistingDirectory(self, "选择相机照片文件夹")
         if folder:
@@ -486,6 +638,11 @@ class MainWindow(QMainWindow):
 
     def _on_return_to_workstation(self):
         """从配置页安全返回选片工作台 (0 数据丢失)"""
+        if self.current_folder:
+            self.lbl_album_title.setText(self.current_folder.name)
+            if hasattr(self, 'lbl_sidebar_folder_name'):
+                self.lbl_sidebar_folder_name.setText(self.current_folder.name)
+                self.lbl_sidebar_folder_name.setToolTip(str(self.current_folder.resolve()))
         self.stack.setCurrentIndex(1)
 
     def _on_back_to_setup(self):
@@ -495,9 +652,12 @@ class MainWindow(QMainWindow):
     def _load_folder(self, folder: Path):
         """极速扫描目录，完成后展示就绪配置卡片"""
         ImageIO.clear_cache()
-        self.current_folder = folder
-        self.btn_back_setup.setVisible(True)
-        self.lbl_album_title.setText(f"{self.current_folder.name}")
+        self.pending_folder = folder
+        self._add_recent_folder(folder)
+        self.lbl_album_title.setText(f"{folder.name}")
+        if hasattr(self, 'lbl_sidebar_folder_name'):
+            self.lbl_sidebar_folder_name.setText(folder.name)
+            self.lbl_sidebar_folder_name.setToolTip(str(folder.resolve()))
         self.lbl_status.setText("正在极速索引相册目录...")
         self.setup_view.set_analyzing(True, "正在扫描照片与配对 RAW 原片...", 10)
         self.stack.setCurrentIndex(0)
@@ -509,21 +669,28 @@ class MainWindow(QMainWindow):
 
     @Slot(list, str)
     def _on_scan_finished(self, items: List[ImageItem], raw_exts_str: str):
+        target_folder = getattr(self, "pending_folder", self.current_folder)
         if not items:
-            QMessageBox.warning(self, "提示", f"在目录中未发现任何 JPG/JPEG 照片：\n{self.current_folder}")
+            QMessageBox.warning(self, "提示", f"在目录中未发现任何 JPG/JPEG 照片：\n{target_folder}")
             self.setup_view.show_empty()
             self.lbl_status.setText("未发现照片，请重新选择。")
             return
 
-        self.items = items
-        self.groups = []  # 严禁在未分析前捏造任何伪连拍组
+        self.pending_items = items
+        if not self.groups:
+            self.items = items
+            self.current_folder = target_folder
+
         raw_count = sum(1 for it in items if it.raw_path is not None)
 
         # 获取相册封面缩略图 (使用最新/首张照片作为多文件层叠封面)
         cover_path = items[0].jpg_path if items else None
 
         # 停留在配置页，展示真实相册多文件层叠卡片与高对比度保留策略
-        self.setup_view.show_ready(self.current_folder, len(items), raw_count, raw_exts_str, cover_path=cover_path)
+        self.stack.setCurrentIndex(0)
+        self.setup_view.show_ready(target_folder, len(items), raw_count, raw_exts_str, cover_path=cover_path)
+        # 如果已经存在上一批次核审结果，启用【返回原选片结果】通道
+        self.setup_view.set_has_analyzed_results(bool(self.groups))
         self.lbl_status.setText(f"已发现 {len(items)} 张照片。请选择保留策略并点击【开始智能选片】。")
 
     @Slot(str)
@@ -534,8 +701,19 @@ class MainWindow(QMainWindow):
 
     def _on_start_analysis(self, keep_mode: int, dynamic_keep: bool, cluster_mode: str = "standard"):
         """启动后台智能选片流水线"""
-        if not self.items:
+        target_items = getattr(self, "pending_items", None) or self.items
+        if not target_items:
             return
+
+        if hasattr(self, "pending_folder") and self.pending_folder:
+            self.current_folder = self.pending_folder
+            self.lbl_album_title.setText(self.current_folder.name)
+            if hasattr(self, 'lbl_sidebar_folder_name'):
+                self.lbl_sidebar_folder_name.setText(self.current_folder.name)
+                self.lbl_sidebar_folder_name.setToolTip(str(self.current_folder.resolve()))
+
+        self.items = target_items
+        self.pending_items = None
 
         self.keep_mode = keep_mode
         self.dynamic_keep = dynamic_keep
@@ -607,8 +785,13 @@ class MainWindow(QMainWindow):
         # 切换进入专业审核工作台
         self.stack.setCurrentIndex(1)
         self.btn_dispatch.setEnabled(True)
-        self.btn_back_setup.setVisible(True)
-        self.btn_back_setup.setText("选择新文件夹")
+        if hasattr(self, 'btn_open_folder'):
+            self.btn_open_folder.setText("📁 更换相册")
+        if self.current_folder:
+            self.lbl_album_title.setText(f"{self.current_folder.name}")
+            if hasattr(self, 'lbl_sidebar_folder_name'):
+                self.lbl_sidebar_folder_name.setText(self.current_folder.name)
+                self.lbl_sidebar_folder_name.setToolTip(str(self.current_folder.resolve()))
 
         # 刷新统计标签
         total_selected = sum(1 for it in items if it.is_selected)
@@ -725,9 +908,9 @@ class MainWindow(QMainWindow):
         self.comp_view.apply_criteria(criteria)
         if hasattr(self, 'lbl_shortcuts'):
             if criteria.get("view_mode") == "ab_compare":
-                self.lbl_shortcuts.setText("←→ 换候选  •  空格 设为标杆  •  Esc 退出  •  ↑↓ 换组")
+                self.lbl_shortcuts.setText("←→ 切换候选  •  空格 设为标杆  •  Esc 退出对比  •  ↑↓ 切换连拍组")
             else:
-                self.lbl_shortcuts.setText("↑↓ 换组  •  ←→ 游标  •  [空格] 精选  •  [0] 清空精选  •  Ctrl+Z 撤回")
+                self.lbl_shortcuts.setText("1~9 精选/取消  •  0 清空本组  •  ↑↓/←→ 切换连拍组")
 
         if criteria.get("scope") == "all":
             self.lbl_status.setText(f"全局相册 ({len(self.items)} 张)")
@@ -923,28 +1106,21 @@ class MainWindow(QMainWindow):
             num = event.key() - Qt.Key_0
             self.comp_view.trigger_shortcut(num)
             return
-        elif event.key() == Qt.Key_Left:
-            # 左箭头：焦点游标左移
-            self.comp_view.focus_prev()
-            return
-        elif event.key() == Qt.Key_Right:
-            # 右箭头：焦点游标右移
-            self.comp_view.focus_next()
-            return
-        elif event.key() in (Qt.Key_Space, Qt.Key_Return):
-            # 空格/回车：切换当前焦点照片的精选状态
-            self.comp_view.toggle_focused_item()
-            return
-        elif event.key() in (Qt.Key_Up, Qt.Key_PageUp):
-            # 垂直上下箭头：切换连拍组
+        elif event.key() in (Qt.Key_Left, Qt.Key_Up, Qt.Key_PageUp):
+            # 切换上一组连拍
             curr = self.group_list.currentRow()
             if curr > 0:
                 self.group_list.setCurrentRow(curr - 1)
             return
-        elif event.key() in (Qt.Key_Down, Qt.Key_PageDown):
+        elif event.key() in (Qt.Key_Right, Qt.Key_Down, Qt.Key_PageDown):
+            # 切换下一组连拍
             curr = self.group_list.currentRow()
             if curr < self.group_list.count() - 1:
                 self.group_list.setCurrentRow(curr + 1)
+            return
+        elif event.key() in (Qt.Key_Space, Qt.Key_Return):
+            # 空格/回车：切换当前焦点照片的精选状态
+            self.comp_view.toggle_focused_item()
             return
         elif event.key() == Qt.Key_Z and (event.modifiers() & Qt.ControlModifier):
             if self.btn_undo.isEnabled():
