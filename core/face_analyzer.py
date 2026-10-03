@@ -369,7 +369,26 @@ class FaceAnalyzer:
         return False
 
     def _evaluate_face_details(self, orig_img: np.ndarray, face: FaceMetric):
-        """对主体人脸进行眼睛开合度、焦点锐度、姿态角与微笑微表情分析；对背影模式进行发丝与主体锐度分析"""
+        # 原图高精度 ROI 关键点精细校准 (耗时仅约 5-6ms)
+        # 彻底消除全图 1280 降采样在长焦/侧脸时关键点漂移至眼皮褶皱上方的问题
+        if self._detector is not None and face.bbox and len(face.bbox) == 4 and not getattr(face, "is_back_view", False):
+            x1, y1, x2, y2 = face.bbox
+            bw, bh = x2 - x1, y2 - y1
+            if bw >= 40 and bh >= 40:
+                pad = int(max(bw, bh) * 0.20)
+                cx1, cy1 = max(0, x1 - pad), max(0, y1 - pad)
+                cx2, cy2 = min(orig_img.shape[1], x2 + pad), min(orig_img.shape[0], y2 + pad)
+                roi = orig_img[cy1:cy2, cx1:cx2]
+                rh, rw = roi.shape[:2]
+                if rw >= 30 and rh >= 30:
+                    self._detector.setInputSize((rw, rh))
+                    _, det = self._detector.detect(roi)
+                    if det is not None and len(det) > 0:
+                        best_det = max(det, key=lambda d: float(d[14]))
+                        lm = (best_det[4:14].reshape((5, 2)) + np.array([cx1, cy1], dtype=np.float32))
+                        face._landmarks = lm
+                        face.landmarks = lm.tolist()
+
         landmarks = getattr(face, "_landmarks", None)
         if landmarks is None or len(landmarks) < 5:
             return
@@ -449,12 +468,16 @@ class FaceAnalyzer:
         raw_smile = (mouth_ratio - 0.82) * 3.0 + (mouth_lift + 0.52) * 2.0
         face.smile_score = float(np.clip(raw_smile, 0.0, 1.0))
 
+        # 侧脸视角下，水平两眼距离被视角缩短 (Perspective Foreshortening)，采用脸部纵向尺度归一化
+        face_h = (face.bbox[3] - face.bbox[1]) if (face.bbox and len(face.bbox) == 4) else interocular * 2.5
+        eff_scale = max(interocular / max(0.2, math.cos(math.radians(face.yaw))), face_h * 0.35) if is_profile else interocular
+
         # 2b. 神态自然度评估 (Expression Naturalness)
         # 区分"沉静自然"（高级冷艳/松弛/法式情绪片）与"怪表情崩坏"（讲话中途/不对称张嘴）
         # 嘴角左右高度差 → 不对称惩罚（歪嘴、单侧嘟嘴、讲话中途单侧开合）
-        mouth_asym = abs(float(r_mouth[1] - l_mouth[1])) / max(interocular, 1e-4)
+        mouth_asym = abs(float(r_mouth[1] - l_mouth[1])) / max(eff_scale, 1e-4)
         # 嘴巴张开程度：鼻尖与嘴中心的纵向距离异常大意味着大张嘴（尖叫/哈欠/讲话）
-        mouth_open_ratio = max(0.0, (mouth_center_y - nose[1]) / max(interocular, 1e-4) - 0.30)
+        mouth_open_ratio = max(0.0, (mouth_center_y - nose[1]) / max(eff_scale, 1e-4) - 0.70)
 
         if face.smile_score >= 0.40:
             # 明确笑容时，自然度高
@@ -568,9 +591,29 @@ class FaceAnalyzer:
             right_max = float(np.max(col_means[min(pw - 1, c_center + delta_x):]))
             l_diff = max(0.0, left_max - iris_min)
             r_diff = max(0.0, right_max - iris_min)
+            # 侧脸视角下的眼球拓扑凸起度检查 (Prominence Check)：
+            # 睁眼时，在瞳孔与外侧眼角之间必定存在局部的巩膜高光波峰；
+            # 闭眼时，上下眼睑贴合，仅呈现从外侧皮肤到睫毛缝隙的单调下凹，无局部巩膜凸起。
+            prominences = []
+            n_col = len(col_means)
+            for i in range(2, n_col - 2):
+                if col_means[i] > col_means[i-1] and col_means[i] > col_means[i+1]:
+                    l_m = np.min(col_means[:i])
+                    r_m = np.min(col_means[i+1:])
+                    p = col_means[i] - max(l_m, r_m)
+                    if p > 3.0:
+                        prominences.append(p)
+            max_prom = float(max(prominences)) if prominences else 0.0
+
             if is_profile:
-                # 侧脸视角下，内侧巩膜常被鼻梁遮挡，只要外侧呈现高反差眼白即为睁眼
-                sclera_depth = max(l_diff, r_diff)
+                # 侧脸视角下，内侧巩膜常被鼻梁遮挡；
+                # 必须首先确保存在真实深色瞳孔 (iris_min < 70.0，杜绝纯皮肤采样)；
+                # 且具备真实内部巩膜波峰 (max_prom >= 8.0) 或单侧超大阶跃反差 (max >= 100.0, 如人造测试卡)，
+                # 彻底杜绝将面部暖色皮肤到睫毛缝的单调平滑下凹误判为巩膜眼白
+                if iris_min < 70.0 and (max_prom >= 8.0 or max(l_diff, r_diff) >= 100.0):
+                    sclera_depth = max(l_diff, r_diff)
+                else:
+                    sclera_depth = 0.0
             else:
                 sclera_depth = min(l_diff, r_diff)
         else:
@@ -607,9 +650,9 @@ class FaceAnalyzer:
         # 真实闭眼特征：细长横缝 (width_ratio > 0.70 且 aspect < 0.30)
         if width_ratio > 0.70 and aspect < 0.30:
             open_metric = float(aspect_score * 0.30 + sclera_score * 0.20)
-        elif sclera_score <= 0.05 and aspect < 0.30:
-            # 极低巩膜眼白且瞳孔偏扁 (阴影下半闭眼)
-            open_metric = float(sclera_score * 0.50 + aspect_score * 0.25)
+        elif sclera_score <= 0.05:
+            # 缺乏真实巩膜眼白 (闭眼或严重阴影)，严格限制开合度上限，确保触发闭眼淘汰
+            open_metric = float(sclera_score * 0.50 + aspect_score * 0.20)
         else:
             open_metric = float(sclera_score * 0.60 + aspect_score * 0.40)
 

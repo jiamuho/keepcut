@@ -576,3 +576,55 @@ def test_group_photo_joint_veto_and_scoring():
     assert item_good.final_score > 60.0
     assert item_good.is_selected is True
     assert group.best_item.stem == "GROUP_GOOD"
+
+
+def test_side_profile_closed_eye_rejection():
+    """
+    测试侧脸视角下的闭眼淘汰与睁眼优选：
+    1. 验证 _eval_single_eye 对闭眼平滑下凹眼睑（无眼白局部凸峰）给出极低开合度 (<= 0.25)
+    2. 验证睁眼（有局部白巩膜波峰）给出正常高开合度 (>= 0.50)
+    3. 验证 PhotoRanker 对侧脸闭眼照片一票否决淘汰 (0分)，同组侧脸睁眼照片高分精选
+    """
+    analyzer = FaceAnalyzer()
+
+    # 1. 模拟侧脸闭眼眼部切片：平滑皮肤渐变到深色睫毛缝隙，无局部巩膜凸峰
+    closed_patch = np.zeros((40, 60, 3), dtype=np.uint8)
+    for y in range(40):
+        for x in range(60):
+            val = int(140 - (1.0 - abs(y - 20) / 20.0) * 80)
+            closed_patch[y, x] = (val, val, val)
+    center = np.array([30.0, 20.0])
+    _, closed_openness = analyzer._eval_single_eye(closed_patch, center, interocular=100.0, max_w=60, max_h=40, is_profile=True)
+    assert closed_openness <= 0.25
+
+    # 2. 模拟侧脸睁眼眼部切片：中心深色瞳孔，外侧存在明显巩膜高光白区域
+    open_patch = np.zeros((40, 60, 3), dtype=np.uint8) + 120
+    cv2.circle(open_patch, (30, 20), 8, (30, 30, 30), -1)
+    cv2.ellipse(open_patch, (42, 20), (5, 6), 0, 0, 360, (210, 210, 210), -1)
+    _, open_openness = analyzer._eval_single_eye(open_patch, center, interocular=100.0, max_w=60, max_h=40, is_profile=True)
+    assert open_openness >= 0.50
+
+    # 3. 验证组内打分与一票否决
+    ranker = PhotoRanker(default_keep_count=1)
+    item_open = ImageItem(stem="P_OPEN", jpg_path=Path("P_OPEN.JPG"))
+    item_open.primary_face = FaceMetric(
+        sharpness=600.0, eye_openness=0.76, is_blinking=False,
+        smile_score=0.40, yaw=42.0
+    )
+    item_closed = ImageItem(stem="P_CLOSED", jpg_path=Path("P_CLOSED.JPG"))
+    item_closed.primary_face = FaceMetric(
+        sharpness=600.0, eye_openness=0.18, is_blinking=True,
+        smile_score=0.30, yaw=42.0
+    )
+    item_closed.is_vetoed = True
+    item_closed.veto_reason = "闭眼"
+
+    group = BurstGroup(group_id="PROFILE_BURST", items=[item_open, item_closed])
+    ranker.rank_group(group, keep_count=1)
+
+    assert item_closed.final_score == 0.0
+    assert item_closed.is_selected is False
+    assert item_open.final_score > 80.0
+    assert item_open.is_selected is True
+    assert group.best_item.stem == "P_OPEN"
+
