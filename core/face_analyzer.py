@@ -1,6 +1,6 @@
 """
 人脸检测、关键点定位与多维质量评估引擎 (Face Analyzer & Quality Evaluator)
-基于 OpenCV YuNet 深度学习模型，针对单人写真进行毫秒级眼部开合、焦点锐度与表情质检
+YuNet 提供候选人脸，密集结构、眼部像素与分割证据共同完成主体质检。
 """
 
 import math
@@ -11,6 +11,7 @@ import numpy as np
 
 from core.data_models import FaceMetric, ImageItem
 from utils.image_io import ImageIO
+from core.portrait_quality import PortraitQuality
 
 
 class FaceAnalyzer:
@@ -32,13 +33,14 @@ class FaceAnalyzer:
         nms_threshold: float = 0.3,
         sharpness_threshold: float = 40.0,
         blink_threshold: float = 0.35,
+        quality_engine=None,
     ):
         """
         :param model_path: YuNet ONNX 模型路径
-        :param score_threshold: 人脸置信度阈值 (0.58，彻底杜绝衣褶/鞋靴/树皮伪检出)
+        :param score_threshold: 候选人脸置信度阈值；仍须独立结构验证
         :param nms_threshold: 非极大值抑制阈值
-        :param sharpness_threshold: 人眼区域拉普拉斯方差脱焦下限阈值
-        :param blink_threshold: 眼睛开合度下限阈值 (低于此值判定为闭眼)
+        :param sharpness_threshold: 旧版局部锐度参考阈值，不再单独触发否决
+        :param blink_threshold: 旧版眼睛开合参考阈值，不再单独触发否决
         """
         if model_path is None:
             model_path = Path(__file__).resolve().parent.parent / "assets" / "models" / "face_detection_yunet_2023mar.onnx"
@@ -48,9 +50,13 @@ class FaceAnalyzer:
         self.nms_threshold = nms_threshold
         self.sharpness_threshold = sharpness_threshold
         self.blink_threshold = blink_threshold
+        self.quality_engine = quality_engine if quality_engine is not None else PortraitQuality()
 
         self._detector: Optional[cv2.FaceDetectorYN] = None
         self._init_detector()
+
+    def close(self):
+        self.quality_engine.close()
 
     def _init_detector(self):
         """初始化 YuNet 检测器 (支持中文工作区路径安全加载)"""
@@ -101,9 +107,14 @@ class FaceAnalyzer:
         包含四向自动旋转人脸自适应识别，彻底解决相机竖拍横置漏检问题。
         """
         img = ImageIO.read_cv2(item.jpg_path)
+        item.is_vetoed = False
+        item.veto_reason = ""
+        item.is_back_view = item.is_group_photo = False
         if img is None:
             item.is_vetoed = True
             item.veto_reason = "坏损文件"
+            item.quality_state = "failed"
+            item.quality_reasons = ["文件无法解码"]
             return item
 
         h, w = img.shape[:2]
@@ -143,6 +154,7 @@ class FaceAnalyzer:
                     break
 
         item.rotation_angle = best_angle
+        item.display_size = [img.shape[1], img.shape[0]]
         item.faces = faces
 
         # 始终计算全图全局拉普拉斯清晰度并挂载至 item (抗噪点预滤波)
@@ -159,13 +171,12 @@ class FaceAnalyzer:
         subject_faces = [f for f in faces if not _is_distant_bystander(f)]
 
         if not subject_faces:
-            # 单人写真未检出前景主体正脸时 (如模特走道远景背影，或仅背景有虚化微小路人)
-            if global_sharpness < self.sharpness_threshold * 0.5:
-                item.is_vetoed = True
-                item.veto_reason = "画面模糊"
-            else:
-                # 全图清晰的无正脸照片 (如纯背影氛围照 / 环境空镜大片)
-                item.is_back_view = True
+            # Preserve the grouping descriptor used by existing modes. A sharp
+            # scene without a face can be a back view; a soft scene is unknown.
+            item.is_back_view = self._detector is not None and global_sharpness >= self.sharpness_threshold * .5
+            item.quality_state = "review"
+            item.quality_reasons = ["未获得可靠主体正脸；背影、遮挡或漏检需人工区分" if self._detector else "人脸检测模型未就绪"]
+            item.quality_evidence = {"global_sharpness": global_sharpness}
             item.primary_face = None
             self._cache_image_buffers(item, img)
             return item
@@ -206,85 +217,53 @@ class FaceAnalyzer:
         if primary.is_back_view:
             item.is_back_view = True
 
-        # 3b. 多人合影检测与联合面部质检
-        # 当检测到 ≥2 张有效前景人脸时，标记为合影并对所有人脸做质检
-        foreground_faces = [f for f in candidate_pool if not f.is_back_view and f is not primary]
-        if foreground_faces and not primary.is_back_view:
-            item.is_group_photo = True
-            for sec_face in foreground_faces:
-                self._evaluate_face_details(img, sec_face)
-
-        # 4. 双层漏斗硬门槛检票：清晰度为物理基石，优先判定焦点；背影人像豁免闭眼淘汰，仅检验主体焦点
-        if not primary.is_back_view:
-            if primary.is_defocused:
-                item.is_vetoed = True
-                item.veto_reason = "焦点脱焦"
-            elif primary.is_blinking and not primary.is_smiling_eye:
-                item.is_vetoed = True
-                item.veto_reason = "闭眼"
-        else:
-            if primary.is_defocused:
-                item.is_vetoed = True
-                item.veto_reason = "发丝脱焦"
-
-        # 4b. 合影联合否决：任一前景人脸闭眼/脱焦 → 整张照片被否决
-        if item.is_group_photo and not item.is_vetoed:
-            for sec_face in foreground_faces:
-                if sec_face.is_defocused:
-                    item.is_vetoed = True
-                    item.veto_reason = "合影成员脱焦"
-                    break
-                if sec_face.is_blinking and not sec_face.is_smiling_eye:
-                    item.is_vetoed = True
-                    item.veto_reason = "合影成员闭眼"
-                    break
+        # Dense structure and independently localized eye pixels replace the old veto.
+        # Keep the legacy pose unchanged: grouping modes do not split by new eye evidence.
+        result = self.quality_engine.check(item, img, primary)
+        primary.role = "subject"
+        primary.verified = result['verified']
+        item.quality_state = result['state']
+        item.quality_reasons = list(result['reasons'])
+        item.quality_evidence = dict(result['evidence'])
+        primary_area = max(1, (primary.bbox[2]-primary.bbox[0])*(primary.bbox[3]-primary.bbox[1]))
+        members = []
+        for secondary in faces:
+            if secondary is primary:
+                continue
+            area = max(0, (secondary.bbox[2]-secondary.bbox[0])*(secondary.bbox[3]-secondary.bbox[1]))
+            secondary.role = "background"
+            # Similar subject scale is required before a second face can affect a portrait.
+            if area/primary_area < .45 or secondary.is_back_view or not primary.verified:
+                continue
+            checked = self.quality_engine.check(item, img, secondary)
+            secondary.verified = checked['verified']
+            if not secondary.verified:
+                secondary.role = "unconfirmed"
+                continue
+            secondary.role = "group_member"
+            members.append({'bbox': secondary.bbox, **checked})
+            self._evaluate_face_details(img, secondary)
+            if checked['state'] != 'pass':
+                item.quality_state = 'review'
+                item.quality_reasons.extend('合影成员：'+reason for reason in checked['reasons'])
+        item.is_group_photo = bool(members)
+        item.quality_evidence['group_members'] = members
+        item.is_vetoed = item.quality_state == 'failed'
+        item.veto_reason = '；'.join(item.quality_reasons) if item.is_vetoed else ''
 
         self._cache_image_buffers(item, img)
         return item
 
     def _cache_image_buffers(self, item: ImageItem, img: np.ndarray):
-        """
-        在后台分析线程内直接利用当前在内存中的 img 提取全图缩略图和 1.35x 头肩特写图，
-        存入 ImageIO 内存缓存池，彻底终结前台主线程切组时的磁盘读取卡顿
-        """
+        """Persist display previews while the upright source is already decoded."""
         try:
-            h, w = img.shape[:2]
-            # 1. 缓存全图缩略图 (限制长边在 1000px，内存占用极小约 1.5MB)
-            scale = min(1000.0 / max(h, w), 1.0)
-            if scale < 1.0:
-                preview_bgr = cv2.resize(img, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
-            else:
-                preview_bgr = img
-            preview_rgb = cv2.cvtColor(preview_bgr, cv2.COLOR_BGR2RGB)
-            ImageIO.set_preview_buffer(item.stem, preview_rgb)
-
-            # 2. 缓存人脸 1.35x 头肩特写质检图
-            primary = item.primary_face or (item.faces[0] if item.faces else None)
-            if primary and primary.bbox and len(primary.bbox) == 4:
-                x1, y1, x2, y2 = primary.bbox
-                bw, bh = x2 - x1, y2 - y1
-                cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
-                face_size = max(bw, bh)
-                side = int(face_size * 1.35)
-                crop_cx = cx
-                crop_cy = int(cy - face_size * 0.05)
-                crop_x1 = max(0, crop_cx - side // 2)
-                crop_y1 = max(0, crop_cy - side // 2)
-                crop_x2 = min(w, crop_cx + side // 2)
-                crop_y2 = min(h, crop_cy + side // 2)
-                crop = img[crop_y1:crop_y2, crop_x1:crop_x2]
-                if crop is not None and crop.size > 0:
-                    crop_rgb = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)
-                    ch, cw = crop_rgb.shape[:2]
-                    # 限制在特写视口范围 360x240
-                    scale_f = min(360.0 / cw, 240.0 / ch, 1.0)
-                    if scale_f < 1.0:
-                        crop_small = cv2.resize(crop_rgb, (int(cw * scale_f), int(ch * scale_f)), interpolation=cv2.INTER_AREA)
-                    else:
-                        crop_small = crop_rgb
-                    ImageIO.set_face_crop_buffer(item.stem, crop_small)
-        except Exception as e:
-            print(f"[FaceAnalyzer] 内存缓存提取异常 {item.stem}: {e}")
+            from learner.photo_feedback import content_id
+            from utils.preview_cache import preview_cache, PreviewSpec, build_previews
+            content_id(item)
+            spec = PreviewSpec.from_item(item)
+            preview_cache.store(spec, *build_previews(img, spec.bbox))
+        except Exception as exc:
+            print(f"[FaceAnalyzer] 预览缓存未完成 {item.stem}: {exc}")
 
     def _detect_faces(self, img: np.ndarray, det_w: int, det_h: int, scale: float) -> List[FaceMetric]:
         """执行人脸检测并将坐标还原至原图尺度"""

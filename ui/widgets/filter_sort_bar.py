@@ -22,6 +22,8 @@ class FilterSortHeaderBar(QFrame):
     filter_changed = Signal(dict)
     sort_changed = Signal(str, bool)
     view_mode_changed = Signal(str)
+    history_requested = Signal()
+    loupe_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -118,6 +120,8 @@ class FilterSortHeaderBar(QFrame):
             }
         """.replace("__CHEVRON_SVG__", _CHEVRON_SVG).replace("__CHEVRON_HOVER_SVG__", _CHEVRON_HOVER_SVG))
         self._sort_ascending = False  # 默认降序 (高分在前 / 最新在前)
+        self._excluded_count = 0
+        self._history_count = 0
         self._init_ui()
 
     def _init_ui(self):
@@ -136,6 +140,7 @@ class FilterSortHeaderBar(QFrame):
         self.cmb_status.addItem(t("filter.picks_only"), "selected")
         self.cmb_status.addItem(t("filter.rejects_only"), "vetoed")
         self.cmb_status.addItem(t("filter.unpicked_only"), "unpicked")
+        self.cmb_status.addItem(t("filter.review_only"), "review")
         self.cmb_status.currentIndexChanged.connect(self._on_criteria_updated)
         layout.addWidget(self.cmb_status)
 
@@ -165,6 +170,13 @@ class FilterSortHeaderBar(QFrame):
         self.btn_direction.setCursor(Qt.PointingHandCursor)
         self.btn_direction.clicked.connect(self._on_toggle_direction)
         layout.addWidget(self.btn_direction)
+
+        self.btn_history = QPushButton()
+        self.btn_history.setFocusPolicy(Qt.NoFocus)
+        self.btn_history.setStyleSheet('color: #8e9baa; background: transparent; border: none; font-size: 11px; padding: 2px 6px;')
+        self.btn_history.hide()
+        self.btn_history.clicked.connect(self.history_requested.emit)
+        layout.addWidget(self.btn_history)
 
         layout.addStretch()
 
@@ -199,6 +211,29 @@ class FilterSortHeaderBar(QFrame):
         self.view_btn_group.addButton(self.btn_view_ab, 1)
         layout.addWidget(self.btn_view_ab)
 
+        self.btn_view_loupe = QPushButton("⛶ " + t("filter.view_loupe"))
+        self.btn_view_loupe.setObjectName("btn_view_loupe")
+        self.btn_view_loupe.setFocusPolicy(Qt.NoFocus)
+        self.btn_view_loupe.setCursor(Qt.PointingHandCursor)
+        self.btn_view_loupe.setStyleSheet("""
+            QPushButton {
+                background-color: #1a1a1f;
+                border: 1px solid #28282e;
+                border-radius: 3px;
+                padding: 2px 10px;
+                color: #a1a1aa;
+                font-size: 11px;
+                font-weight: 500;
+            }
+            QPushButton:hover {
+                background-color: #24242c;
+                border-color: #3f3f46;
+                color: #ffffff;
+            }
+        """)
+        self.btn_view_loupe.clicked.connect(self.loupe_requested.emit)
+        layout.addWidget(self.btn_view_loupe)
+
         self.view_btn_group.idClicked.connect(lambda _: self._on_criteria_updated())
 
     def retranslate_ui(self):
@@ -211,6 +246,9 @@ class FilterSortHeaderBar(QFrame):
         self.cmb_status.addItem(t("filter.picks_only"), "selected")
         self.cmb_status.addItem(t("filter.rejects_only"), "vetoed")
         self.cmb_status.addItem(t("filter.unpicked_only"), "unpicked")
+        self.cmb_status.addItem(t("filter.review_only"), "review")
+        if self._excluded_count:
+            self.cmb_status.addItem(t("filter.human_rejected")+f' ({self._excluded_count})', "rejected")
         idx = self.cmb_status.findData(current_status)
         if idx >= 0:
             self.cmb_status.setCurrentIndex(idx)
@@ -236,6 +274,27 @@ class FilterSortHeaderBar(QFrame):
         self.lbl_view.setText(t("filter.view"))
         self.btn_view_adaptive.setText("⊞ " + t("filter.view_grid"))
         self.btn_view_ab.setText("⇄ " + t("filter.view_ab"))
+        if hasattr(self, "btn_view_loupe"):
+            self.btn_view_loupe.setText("⛶ " + t("filter.view_loupe"))
+        self.btn_history.setText(t('filter.history', count=self._history_count))
+        self.btn_history.setToolTip(t('filter.history_hint'))
+
+    def set_feedback_counts(self, excluded, history):
+        self._excluded_count, self._history_count = excluded, history
+        current = self.cmb_status.currentData()
+        self.cmb_status.blockSignals(True)
+        index = self.cmb_status.findData('rejected')
+        if index >= 0:
+            self.cmb_status.removeItem(index)
+        if excluded:
+            self.cmb_status.addItem(t('filter.human_rejected')+f' ({excluded})', 'rejected')
+        self.cmb_status.setCurrentIndex(max(0, self.cmb_status.findData(current)))
+        self.cmb_status.blockSignals(False)
+        self.btn_history.setText(t('filter.history', count=history))
+        self.btn_history.setToolTip(t('filter.history_hint'))
+        self.btn_history.setVisible(history > 0)
+        if current == 'rejected' and not excluded:
+            self._on_criteria_updated()
 
     def _on_sort_mode_changed(self):
         """当排序模式改变时，动态控制升降序按钮启用状态"""

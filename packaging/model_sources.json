@@ -1,0 +1,34 @@
+{
+  "face_landmarker.task": {
+    "sha256": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+    "size": 3758596,
+    "url": "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+    "license": "Apache-2.0",
+    "license_url": "https://github.com/google-ai-edge/mediapipe/blob/master/LICENSE"
+  },
+  "open_closed_eye.onnx": {
+    "sha256": "4daa100034482525a26c9afb9297c16580a531189e66e3d2b2ac7d32becfd593",
+    "size": 46164,
+    "url": "https://storage.openvinotoolkit.org/repositories/open_model_zoo/public/2022.1/open-closed-eye-0001/open_closed_eye.onnx",
+    "classes": {
+      "0": "closed",
+      "1": "open"
+    },
+    "license": "Apache-2.0",
+    "license_url": "https://storage.openvinotoolkit.org/repositories/open_model_zoo/public/2022.1/open-closed-eye-0001/LICENSE"
+  },
+  "selfie_multiclass_256x256.tflite": {
+    "size": 16371837,
+    "sha256": "c6748b1253a99067ef71f7e26ca71096cd449baefa8f101900ea23016507e0e0",
+    "url": "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/1/selfie_multiclass_256x256.tflite",
+    "license": "Apache-2.0",
+    "license_url": "https://github.com/google-ai-edge/mediapipe/blob/master/LICENSE"
+  },
+  "face_detection_yunet_2023mar.onnx": {
+    "size": 232589,
+    "sha256": "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
+    "license": "MIT",
+    "license_url": "https://github.com/opencv/opencv_zoo/blob/main/models/face_detection_yunet/LICENSE",
+    "url": "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx"
+  }
+}

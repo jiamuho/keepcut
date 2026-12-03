@@ -105,13 +105,13 @@ class ScenarioCollectionItem(QPushButton):
 
 
 class ScenarioFilterWidget(QWidget):
-    """商业级分类集导航列表 (整行通栏纯中性黑灰排布，文字严密对齐)"""
-    filter_changed = Signal(int)  # 0: 全部, 1: 精选, 2: 淘汰
+    """商业级分类集导航列表 (整行通栏纯中性黑灰排布，对齐三态质检模型)"""
+    filter_changed = Signal(int)  # 0: 全部, 1: 精选, 2: 淘汰/排除, 3: 待复核
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setFixedHeight(110)
-        self._counts = (0, 0, 0)
+        self.setFixedHeight(140)
+        self._counts = (0, 0, 0, 0)
         self._init_ui()
 
     def _init_ui(self):
@@ -129,16 +129,19 @@ class ScenarioFilterWidget(QWidget):
 
         self.card_all = ScenarioCollectionItem(grid_icon, t("sidebar.all_photos"), self)
         self.card_selected = ScenarioCollectionItem(star_icon, t("sidebar.ai_picks"), self, prefix_symbol="★")
+        self.card_review = ScenarioCollectionItem(alert_icon, t("sidebar.needs_review"), self, prefix_symbol="?")
         self.card_vetoed = ScenarioCollectionItem(alert_icon, t("sidebar.rejects"), self, prefix_symbol="!")
 
         self.btn_group.addButton(self.card_all, 0)
         self.btn_group.addButton(self.card_selected, 1)
         self.btn_group.addButton(self.card_vetoed, 2)
+        self.btn_group.addButton(self.card_review, 3)
 
         self.btn_group.idClicked.connect(self._on_button_clicked)
 
         main_layout.addWidget(self.card_all)
         main_layout.addWidget(self.card_selected)
+        main_layout.addWidget(self.card_review)
         main_layout.addWidget(self.card_vetoed)
 
         self.card_all.setChecked(True)
@@ -147,6 +150,7 @@ class ScenarioFilterWidget(QWidget):
         """刷新侧边栏分类集语言"""
         self.card_all.set_title(t("sidebar.all_photos"))
         self.card_selected.set_title(t("sidebar.ai_picks"))
+        self.card_review.set_title(t("sidebar.needs_review"))
         self.card_vetoed.set_title(t("sidebar.rejects"))
         self.update_counts(*self._counts)
 
@@ -154,29 +158,27 @@ class ScenarioFilterWidget(QWidget):
         self.card_all._apply_style(btn_id == 0)
         self.card_selected._apply_style(btn_id == 1)
         self.card_vetoed._apply_style(btn_id == 2)
+        self.card_review._apply_style(btn_id == 3)
         self.filter_changed.emit(btn_id)
 
     def clear_selection(self):
         """清除所有宏观分类集的选中状态 (用于与下方连拍组列表互斥)"""
         self.btn_group.setExclusive(False)
-        self.card_all.setChecked(False)
-        self.card_selected.setChecked(False)
-        self.card_vetoed.setChecked(False)
-        self.card_all._apply_style(False)
-        self.card_selected._apply_style(False)
-        self.card_vetoed._apply_style(False)
+        for btn in (self.card_all, self.card_selected, self.card_review, self.card_vetoed):
+            btn.setChecked(False)
+            btn._apply_style(False)
         self.btn_group.setExclusive(True)
 
     def current_row(self) -> int:
         """获取当前激活的宏观筛选行索引 (若未选中返回 -1)"""
-        for r, btn in enumerate((self.card_all, self.card_selected, self.card_vetoed)):
+        for r, btn in ((0, self.card_all), (1, self.card_selected), (2, self.card_vetoed), (3, self.card_review)):
             if btn.isChecked():
                 return r
         return -1
 
     def set_current_row(self, row: int, emit_signal: bool = True):
         self.btn_group.setExclusive(False)
-        for r, btn in enumerate((self.card_all, self.card_selected, self.card_vetoed)):
+        for r, btn in ((0, self.card_all), (1, self.card_selected), (2, self.card_vetoed), (3, self.card_review)):
             is_active = (r == row)
             btn.setChecked(is_active)
             btn._apply_style(is_active)
@@ -184,8 +186,9 @@ class ScenarioFilterWidget(QWidget):
         if emit_signal:
             self.filter_changed.emit(row)
 
-    def update_counts(self, groups_count: int, selected_count: int, vetoed_count: int):
-        self._counts = (groups_count, selected_count, vetoed_count)
+    def update_counts(self, groups_count: int, selected_count: int, vetoed_count: int, review_count: int = 0):
+        self._counts = (groups_count, selected_count, vetoed_count, review_count)
         self.card_all.set_badge_text(t("sidebar.badge_groups", count=groups_count))
         self.card_selected.set_badge_text(t("sidebar.badge_photos", count=selected_count))
+        self.card_review.set_badge_text(t("sidebar.badge_photos", count=review_count))
         self.card_vetoed.set_badge_text(t("sidebar.badge_photos", count=vetoed_count))

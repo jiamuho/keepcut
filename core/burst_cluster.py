@@ -96,7 +96,14 @@ class BurstCluster:
         返回 64 位整数便于快速异或计算汉明距离。
         """
         try:
-            with Image.open(image_path) as img:
+            from utils.raw_preview import is_raw_file, get_or_extract_raw_preview
+            target = Path(image_path)
+            if is_raw_file(target):
+                preview = get_or_extract_raw_preview(target)
+                if preview is None:
+                    return 0
+                target = preview
+            with Image.open(target) as img:
                 try:
                     img.draft("L", (32, 32))
                 except Exception:
@@ -227,7 +234,9 @@ class BurstCluster:
             items,
             key=lambda x: (
                 x.exif.capture_time if x.exif.capture_time else datetime.min,
-                x.exif.subsecond
+                x.exif.subsecond,
+                x.stem.casefold(),
+                str(x.jpg_path)
             )
         )
 

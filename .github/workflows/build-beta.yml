@@ -1,0 +1,63 @@
+name: Build & Publish KeepCut Release (Windows + macOS)
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2022
+            label: Windows-x64
+          - runner: macos-15
+            label: macOS-arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned runtime and packaging tools
+        run: python -m pip install -r packaging/requirements-build.txt
+      - name: Verify target architecture
+        run: python -c "import platform,sys; assert sys.platform != 'darwin' or platform.machine() == 'arm64', 'Apple Silicon runner required'"
+      - name: Build and smoke-test executable
+        run: python tools/build_release.py --download-models
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KeepCut-${{ matrix.label }}
+          path: |
+            releases/*.zip
+            releases/*.dmg
+            releases/*.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-release:
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist-artifacts
+          merge-multiple: true
+      - name: Publish GitHub Release (Windows + macOS)
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: false
+          prerelease: true
+          generate_release_notes: true
+          files: |
+            dist-artifacts/*.zip
+            dist-artifacts/*.dmg
+            dist-artifacts/*.sha256

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Optional, List
 import cv2
 import numpy as np
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, Signal, QTimer
 from PySide6.QtGui import QImage, QPixmap, QWheelEvent
 from PySide6.QtWidgets import (
     QWidget, QHBoxLayout, QVBoxLayout, QLabel, QPushButton, QFrame,
@@ -21,7 +21,9 @@ from PySide6.QtWidgets import (
 from core.data_models import ImageItem, BurstGroup
 from core.ranker import PhotoRanker
 from utils.image_io import ImageIO
-from utils.i18n import t, translate_veto_reason
+from utils.preview_cache import PreviewSpec, preview_cache
+from ui.preview_loader import PreviewLoader
+from utils.i18n import t, translate_veto_reason, translate_quality_reason
 
 
 class DummyMetricProp:
@@ -80,13 +82,18 @@ class StudioScoreWidget(QFrame):
 class PhotoCardWidget(QFrame):
     """单张照片商业级核审卡片 (380px 宽幅，240px 完整头肩特写 + 26px 极简单行数据条)"""
     toggled = Signal(str)  # 传递 stem
+    rejection_toggled = Signal(str)
+    double_clicked = Signal(str)  # 双击进入 100% 像素验焦放大镜
 
-    def __init__(self, item: ImageItem, index: int, parent=None):
+    def __init__(self, item: ImageItem, index: int, parent=None, defer_images=False):
         super().__init__(parent)
         self.item = item
         self.index = index
         self._raw_full_pixmap: Optional[QPixmap] = None
         self._is_focused: bool = False
+        self._preview_spec = PreviewSpec.from_item(item)
+        self._images_loaded = False
+        self._defer_images = defer_images
         self.setFixedWidth(380)
         self.setCursor(Qt.PointingHandCursor)
         self._init_ui()
@@ -165,7 +172,7 @@ class PhotoCardWidget(QFrame):
         self.img_label = QLabel()
         self.img_label.setAlignment(Qt.AlignCenter)
         self.img_label.setMinimumHeight(280)
-        self.img_label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.img_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         self.img_label.setStyleSheet("background-color: #0e0e11; border-radius: 3px; border: 1px solid #1e1e24;")
         layout.addWidget(self.img_label, 1)
 
@@ -176,10 +183,29 @@ class PhotoCardWidget(QFrame):
         bottom_bar.setContentsMargins(2, 0, 2, 0)
         bottom_bar.setSpacing(6)
 
-        raw_info = f"RAW+{self.item.raw_path.suffix.upper()[1:]}" if self.item.raw_path else "JPG"
+        is_raw_only = bool(self.item.raw_path and self.item.jpg_path and self.item.jpg_path == self.item.raw_path)
+        if is_raw_only:
+            raw_info = f"RAW ({self.item.raw_path.suffix.upper()[1:]})"
+        elif self.item.raw_path:
+            raw_info = f"RAW+{self.item.raw_path.suffix.upper()[1:]}"
+        else:
+            raw_info = "JPG"
         self.lbl_score_summary = QLabel(raw_info)
         self.lbl_score_summary.setStyleSheet("font-size: 10px; font-weight: 600; color: #52525b; border: none; background: transparent;")
         bottom_bar.addWidget(self.lbl_score_summary)
+
+        # 简洁 EXIF 拍摄参数微条 (焦段 · 光圈 · 快门 · ISO)
+        from ui.widgets.loupe_viewer import format_exif_summary
+        exif_text = format_exif_summary(self.item)
+        self.lbl_exif_strip = QLabel(exif_text)
+        self.lbl_exif_strip.setStyleSheet("font-size: 10px; color: #64748b; border: none; background: transparent;")
+        self.lbl_exif_strip.setVisible(bool(exif_text))
+        bottom_bar.addWidget(self.lbl_exif_strip)
+        self.reject_btn = QPushButton('不推荐')
+        self.reject_btn.setFocusPolicy(Qt.NoFocus)
+        self.reject_btn.setToolTip(t('card.exclude_hint'))
+        self.reject_btn.clicked.connect(lambda: self.rejection_toggled.emit(self.item.stem))
+        bottom_bar.addWidget(self.reject_btn)
 
         bottom_bar.addStretch()
 
@@ -191,14 +217,28 @@ class PhotoCardWidget(QFrame):
         bottom_bar.addWidget(self.toggle_btn)
         layout.addWidget(bottom_bar_widget)
 
-        # 加载图像与评分数据
-        self._load_face_crop()
-        self._load_full_image()
+        self.img_label.setText(t('card.loading'))
+        self.face_img_label.setText(t('card.loading') if self._preview_spec.bbox else t('card.no_face'))
+        self._update_metrics_view()
         self.update_state_view()
+        if not self._defer_images:
+            self._standalone_loader = PreviewLoader(self)
+            self._standalone_loader.ready.connect(self._preview_ready)
+            cached = preview_cache.peek(self._preview_spec)
+            if cached:
+                self.apply_preview(*cached)
+            else:
+                self._standalone_loader.set_wanted([self._preview_spec])
 
     def _update_score_badge(self):
         """刷新右上角商业级大字号总分徽章 (沉稳岩石灰底 + 纯净冷白 14px 粗体数字 + 克制星标)"""
         if not hasattr(self, 'score_badge'):
+            return
+        if self.item.quality_state != 'unassessed':
+            reasons_t = [translate_quality_reason(r) for r in self.item.quality_reasons]
+            self.score_badge.setText(f"{t('card.ref_prefix')} {self.item.final_score:.1f}")
+            self.score_badge.setToolTip('；'.join(reasons_t) if t("card.ref_prefix") == "参考" else '; '.join(reasons_t))
+            self.score_badge.setStyleSheet('color: #e4e4e7; background: #171821; padding: 2px 7px; border: 1px solid #3b4252; border-radius: 3px;')
             return
         pts_suffix = t("card.pts_suffix")
         if self.item.is_vetoed:
@@ -236,6 +276,29 @@ class PhotoCardWidget(QFrame):
     def _update_metrics_view(self):
         """解析并装载极简单行评分数据条 (四大核心维度统一 100 分制) 与右上角总分徽章"""
         self._update_score_badge()
+
+        if self.item.quality_state != 'unassessed':
+            import html
+            import json
+            evidence = self.item.quality_evidence
+            state = {'pass': t('loupe.state_pass'), 'review': t('card.review'), 'failed': t('card.defect')}.get(self.item.quality_state, '')
+            reasons_t = [translate_quality_reason(r) for r in self.item.quality_reasons]
+            sep = '；' if t('card.ref_prefix') == '参考' else '; '
+            reason = sep.join(reasons_t)
+            self.face_metric_label.setText(f"{state} · {reason}")
+            self.face_metric_label.setToolTip(reason+'\n'+json.dumps(evidence, ensure_ascii=False, indent=2))
+            brief = reason if len(reason) <= 22 else reason[:21]+'…'
+            self.score_hud.set_score_text(f"<font color='#d4d4d8'>{html.escape(state)} · {html.escape(brief)}</font>")
+            self.score_hud.setToolTip(reason)
+            self.face_img_label.setToolTip(reason)
+            focus = evidence.get('focus', {})
+            eyes = evidence.get('eyes', {})
+            self.score_hud.bar_sharp.set_data(min(100, focus.get('q', 0)/.05*100), f"细节 {focus.get('q', 0):.3f}")
+            visible = evidence.get('visible_eyes', [])
+            self.score_hud.bar_eye.set_data(0, '侧脸可见眼' if len(visible) == 1 else '可见眼检查')
+            self.score_hud.bar_pose.set_data(0, '姿态人工判断')
+            self.score_hud.bar_smile.set_data(0, '神态人工判断')
+            return
 
         face = self.item.primary_face or (self.item.faces[0] if self.item.faces else None)
         if not face:
@@ -337,107 +400,31 @@ class PhotoCardWidget(QFrame):
             self.score_hud.bar_pose.set_data(pose_score, f"{pose_100}")
             self.score_hud.bar_smile.set_data(smile_score, f"{smile_100}")
 
-    def _load_face_crop(self):
-        """裁切专注头部与眼神微表情质检的特写 Loupe (1.35x 紧凑取景，杜绝与半身主图画幅重叠)"""
-        self._update_metrics_view()
+    def _preview_ready(self, key, full, face, error):
+        if key == self._preview_spec.key:
+            self.apply_preview(full, face, error)
 
-        face = self.item.primary_face or (self.item.faces[0] if self.item.faces else None)
-        if not face:
-            self.face_img_label.setText("未检出主体正脸" if not self.item.is_back_view else "氛围背影")
+    def apply_preview(self, full, face, error=''):
+        if error or full.isNull():
+            self.img_label.setText(t('card.load_failed'))
+            self.img_label.setToolTip(error)
             return
-
-        cached_face = ImageIO.get_face_pixmap(self.item.stem)
-        if cached_face and not cached_face.isNull():
-            self.face_img_label.setPixmap(cached_face)
-            return
-
-        # 优先读取后台分析线程预先生成的 1.35x 头肩特写内存 Buffer (零磁盘 IO，0.1ms 极速呈现)
-        crop_buf = ImageIO.get_face_crop_buffer(self.item.stem)
-        if crop_buf is not None:
-            ch, cw = crop_buf.shape[:2]
-            qimg = QImage(crop_buf.data, cw, ch, 3 * cw, QImage.Format_RGB888)
-            pix = QPixmap.fromImage(qimg)
-            scaled = pix.scaled(360, 230, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-            ImageIO.set_face_pixmap(self.item.stem, scaled)
-            self.face_img_label.setPixmap(scaled)
-            return
-
-        # 兜底：从磁盘同步读取 (未走后台流水线或单元测试环境)
-        img = ImageIO.read_cv2(self.item.jpg_path)
-        if img is None:
-            self.face_img_label.setText("无法载入")
-            return
-
-        # 同步应用四向自适应直立旋转
-        if self.item.rotation_angle == 90:
-            img = cv2.rotate(img, cv2.ROTATE_90_CLOCKWISE)
-        elif self.item.rotation_angle == 270:
-            img = cv2.rotate(img, cv2.ROTATE_90_COUNTERCLOCKWISE)
-        elif self.item.rotation_angle == 180:
-            img = cv2.rotate(img, cv2.ROTATE_180)
-
-        h, w = img.shape[:2]
-        is_back = getattr(face, "is_back_view", False) or getattr(self.item, "is_back_view", False)
-
-        if face.bbox and len(face.bbox) == 4:
-            x1, y1, x2, y2 = face.bbox
-            bw, bh = x2 - x1, y2 - y1
-            cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
-            # 采用 1.35x 头部核心取景：专注于眼眶、眼神反光、睫毛合焦与面部表情
-            face_size = max(bw, bh)
-            side = int(face_size * 1.35)
-            crop_cx = cx
-            crop_cy = int(cy - face_size * 0.05)
-            crop_x1 = max(0, crop_cx - side // 2)
-            crop_y1 = max(0, crop_cy - side // 2)
-            crop_x2 = min(w, crop_cx + side // 2)
-            crop_y2 = min(h, crop_cy + side // 2)
-            crop = img[crop_y1:crop_y2, crop_x1:crop_x2]
+        self._images_loaded = True
+        self.item.display_size = [full.width(), full.height()]
+        self._raw_full_pixmap = QPixmap.fromImage(full)
+        self._refresh_scaled_full_image()
+        if not face.isNull():
+            self.face_img_label.setPixmap(QPixmap.fromImage(face).scaled(360, 230, Qt.KeepAspectRatio, Qt.SmoothTransformation))
         else:
-            crop = None
+            self.face_img_label.setText(t('card.no_face'))
 
-        if crop is not None and crop.size > 0:
-            crop_rgb = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)
-            ch, cw = crop_rgb.shape[:2]
-            qimg = QImage(crop_rgb.data, cw, ch, 3 * cw, QImage.Format_RGB888)
-            pix = QPixmap.fromImage(qimg)
-            # 240px 纵深完整头肩特写
-            scaled = pix.scaled(360, 230, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-            ImageIO.set_face_pixmap(self.item.stem, scaled)
-            self.face_img_label.setPixmap(scaled)
-        else:
-            self.face_img_label.setText("未检出主体正脸" if not is_back else "氛围背影")
-
-    def _load_full_image(self):
-        cached_full = ImageIO.get_full_pixmap(self.item.stem)
-        if cached_full and not cached_full.isNull():
-            self._raw_full_pixmap = cached_full
-            self._refresh_scaled_full_image()
-            return
-
-        # 优先读取后台分析线程预先生成的全图缩略图 Buffer (零磁盘 IO，0.2ms 极速呈现)
-        preview_buf = ImageIO.get_preview_buffer(self.item.stem)
-        if preview_buf is not None:
-            ph, pw = preview_buf.shape[:2]
-            qimg = QImage(preview_buf.data, pw, ph, 3 * pw, QImage.Format_RGB888)
-            pix = QPixmap.fromImage(qimg)
-            ImageIO.set_full_pixmap(self.item.stem, pix)
-            self._raw_full_pixmap = pix
-            self._refresh_scaled_full_image()
-            return
-
-        # 兜底：通过 QImageReader 读取
-        pix = ImageIO.read_qpixmap(
-            self.item.jpg_path,
-            rotation_angle=self.item.rotation_angle,
-            max_size=(900, 1200)
-        )
-        if not pix.isNull():
-            ImageIO.set_full_pixmap(self.item.stem, pix)
-            self._raw_full_pixmap = pix
-            self._refresh_scaled_full_image()
-        else:
-            self.img_label.setText("载入失败")
+    def release_preview(self):
+        self._images_loaded = False
+        self._raw_full_pixmap = None
+        self.img_label.clear()
+        self.img_label.setText(t('card.loading'))
+        self.face_img_label.clear()
+        self.face_img_label.setText(t('card.loading') if self._preview_spec.bbox else t('card.no_face'))
 
     def _refresh_scaled_full_image(self):
         if self._raw_full_pixmap and not self._raw_full_pixmap.isNull():
@@ -455,88 +442,34 @@ class PhotoCardWidget(QFrame):
         self._refresh_scaled_full_image()
 
     def update_state_view(self):
-        """刷新精选边框、按钮文本与右上角大字号总分徽章 (暗岩蓝 #475569 专业低饱和沉稳色调)"""
-        if self.item.is_selected:
-            border_style = "border: 1.5px solid #475569;"
-            self.badge_label.setText(f"<font color='#38bdf8'><b>★</b> {t('card.ai_best_pick')}</font>")
-            self.toggle_btn.setText(t("card.btn_unpick"))
-            self.toggle_btn.setStyleSheet("""
-                QPushButton {
-                    background-color: #1e2430;
-                    color: #93c5fd;
-                    border: 1px solid #2563eb;
-                    border-radius: 3px;
-                    padding: 2px 8px;
-                    font-size: 11px;
-                }
-                QPushButton:hover {
-                    background-color: #2a3242;
-                    border-color: #64748b;
-                }
-            """)
-            self.setStyleSheet(f"""
-                #photo_card {{
-                    background-color: #171922;
-                    {border_style}
-                    border-radius: 4px;
-                }}
-            """)
-        elif self.item.is_vetoed:
-            border_style = "border: 1px solid #29241c;"
-            reason_text = translate_veto_reason(self.item.veto_reason)
-            self.badge_label.setText(f"<font color='#fde047'><b>!</b> {reason_text}</font>")
-            self.toggle_btn.setText(t("card.btn_keep"))
-            self.toggle_btn.setStyleSheet("""
-                QPushButton {
-                    background-color: #1a1916;
-                    color: #fef08a;
-                    border: 1px solid #3d3522;
-                    border-radius: 3px;
-                    padding: 2px 8px;
-                    font-size: 11px;
-                }
-                QPushButton:hover {
-                    background-color: #24221c;
-                    border-color: #5c4f30;
-                }
-            """)
-            self.setStyleSheet(f"""
-                #photo_card {{
-                    background-color: #151416;
-                    {border_style}
-                    border-radius: 4px;
-                }}
-            """)
+        selected = self.item.is_selected
+        excluded = getattr(self.item, 'user_excluded', False)
+        self.reject_btn.setText(t('card.undo_exclude') if excluded else t('card.exclude'))
+        self.reject_btn.setStyleSheet('color: #92959f; background: #191b20; border: 1px solid #30333a; border-radius: 3px; padding: 2px 7px; font-size: 11px;')
+        self.reject_btn.setToolTip(t('card.exclude_hint'))
+        if selected:
+            self.badge_label.setText(t('card.selected_badge'))
+            self.badge_label.setStyleSheet('color: #d7e6f5; background: #26384a; border-radius: 3px; padding: 2px 6px; font-size: 11px; font-weight: 600;')
+            origin = t('card.source_manual') if self.item.manual_choice is True else t('card.source_history') if self.item.user_preferred or self.item.user_accepted else t('card.source_auto')
+            self.badge_label.setToolTip(origin)
         else:
-            border_style = "border: 1px solid #202026;"
-            self.badge_label.setText(f"<font color='#52525b'>{t('card.pending')}</font>")
-            self.toggle_btn.setText(t("card.btn_pick"))
-            self.toggle_btn.setStyleSheet("""
-                QPushButton {
-                    background-color: #1a1a1f;
-                    color: #a1a1aa;
-                    border: 1px solid #26262e;
-                    border-radius: 3px;
-                    padding: 2px 8px;
-                    font-size: 11px;
-                }
-                QPushButton:hover {
-                    background-color: #24242c;
-                    color: #ffffff;
-                }
-            """)
-            self.setStyleSheet(f"""
-                #photo_card {{
-                    background-color: #151518;
-                    {border_style}
-                    border-radius: 4px;
-                }}
-            """)
-
+            text = t('card.excluded') if excluded else t('card.history_excluded') if self.item.user_rejected else t('card.review') if self.item.quality_state == 'review' or self.item.user_review_required else t('card.defect') if self.item.is_vetoed else t('card.pending')
+            self.badge_label.setText(text)
+            self.badge_label.setStyleSheet('color: #b7a57c; background: transparent; font-size: 11px;' if self.item.quality_state == 'review' else 'color: #777d88; background: transparent; font-size: 11px;')
+            self.badge_label.setToolTip(t('card.source_history') if self.item.user_rejected and not excluded else '；'.join(self.item.quality_reasons or ([self.item.veto_reason] if self.item.veto_reason else [])))
+        self.setStyleSheet('#photo_card { background-color: '+('#1b222c' if selected else '#151518')+'; border: 2px solid '+('#5c7896' if selected else '#24272e')+'; border-radius: 4px; }')
+        self.toggle_btn.setText(t('card.btn_unpick') if selected else t('card.btn_pick'))
+        self.toggle_btn.setStyleSheet('QPushButton { color: '+('#d7e6f5' if selected else '#a1a1aa')+'; background: '+('#293e52' if selected else '#1a1a1f')+'; border: 1px solid '+('#5c7896' if selected else '#343840')+'; border-radius: 3px; padding: 2px 8px; font-size: 11px; } QPushButton:hover { border-color: #8697aa; }')
         self._update_score_badge()
+        self._update_focus_style()
+
+    def _update_focus_style(self):
+        self.key_label.setStyleSheet('color: #eef0f4; font-size: 11px; font-weight: 600; background: '+('#303640' if self._is_focused else '#222530')+'; border: 1px solid '+('#a3afbd' if self._is_focused else '#363b48')+'; border-radius: 3px; padding: 2px 5px;')
 
     def set_focused(self, focused: bool):
-        self._is_focused = focused
+        if self._is_focused != focused:
+            self._is_focused = focused
+            self._update_focus_style()
 
     def _on_toggle(self):
         self.toggled.emit(self.item.stem)
@@ -544,6 +477,11 @@ class PhotoCardWidget(QFrame):
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
             self.toggled.emit(self.item.stem)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.double_clicked.emit(self.item.stem)
+            event.accept()
 
 
 class SmoothHorizontalScrollArea(QScrollArea):
@@ -582,6 +520,8 @@ class GroupComparisonWidget(QWidget):
     """当前组全景平铺对比区域 (支持三大排序方案、自适应并排对比、A/B二选一与流式分页)"""
     item_selection_toggled = Signal(str)
     candidate_promoted = Signal(str, str)  # (demoted_ref_stem, promoted_cand_stem)
+    rejection_toggled = Signal(str)
+    item_zoom_requested = Signal(str)
     viewport_info_changed = Signal(str)
     PAGE_SIZE: int = 10
 
@@ -600,7 +540,19 @@ class GroupComparisonWidget(QWidget):
         self._page_index: int = 0
         self._cand_index: int = 0
         self._focused_index: int = 0
+        self._display_items = []
+        self._cards_by_index = {}
+        self._prefetch_items = []
+        self._adaptive_width = 380
+        self._virtual = False
         self._init_ui()
+        self.preview_loader = PreviewLoader(self)
+        self.preview_loader.ready.connect(self._on_preview_ready)
+        self._viewport_timer = QTimer(self)
+        self._viewport_timer.setSingleShot(True)
+        self._viewport_timer.setInterval(16)
+        self._viewport_timer.timeout.connect(self._update_visible_previews)
+        self.scroll.horizontalScrollBar().valueChanged.connect(lambda _: self._viewport_timer.start())
 
     @property
     def is_ab_mode(self) -> bool:
@@ -726,6 +678,7 @@ class GroupComparisonWidget(QWidget):
 
     def load_group(self, group: Optional[BurstGroup]):
         self.current_group = group
+        self._prefetch_items = []
         self._page_index = 0
         self._cand_index = 0
         self._focused_index = 0
@@ -749,6 +702,10 @@ class GroupComparisonWidget(QWidget):
             items = [it for it in items if it.is_vetoed]
         elif st == "unpicked":
             items = [it for it in items if (not it.is_selected and not it.is_vetoed)]
+        elif st == "review":
+            items = [it for it in items if it.quality_state == 'review' or it.user_review_required]
+        elif st == "rejected":
+            items = [it for it in items if getattr(it, "user_excluded", False)]
 
         # 2. 排序策略
         mode = self._criteria.get("sort_mode", "score")
@@ -788,7 +745,8 @@ class GroupComparisonWidget(QWidget):
             avail_w = viewport_w - 24 - 16
             half_w = avail_w // 2
             # 检查参与对比的照片中是否存在竖构图 (portrait 2:3)
-            has_portrait = any(ImageIO.get_image_orientation(it) == "portrait" for it in items_to_render)
+            has_portrait = any((it.display_size[1] > it.display_size[0]) if len(it.display_size) == 2
+                               else it.rotation_angle in (90, 270) for it in items_to_render)
             # 顶部操作栏(24) + 特写质检区(240，完整保留零缩减) + 评分条(26) + 底部栏(26) + 边距间隔(36) + 视口边距(24) = 376px
             avail_h_for_img = max(200, viewport_h - 376)
 
@@ -810,6 +768,9 @@ class GroupComparisonWidget(QWidget):
 
     def _render_current_page(self):
         """渲染当前卡片流，支持自适应多图全景连续轨道与专业 A/B 裁决模式"""
+        self.preview_loader.begin_view()
+        self._display_items = []
+        self._cards_by_index = {}
         self.cards.clear()
 
         # 彻底隐藏并解除父级关系后安全销毁，杜绝与新卡片产生几何碰撞崩溃
@@ -825,7 +786,8 @@ class GroupComparisonWidget(QWidget):
         total_items = len(items)
 
         if total_items == 0:
-            msg = "当前筛选条件下无照片"
+            self.container.setMinimumWidth(0)
+            msg = t("card.no_matching_photos")
             self.lbl_page_info.setText(msg)
             self.btn_promote.hide()
             self.btn_prev_page.setEnabled(False)
@@ -895,73 +857,125 @@ class GroupComparisonWidget(QWidget):
 
         self._focused_index = max(0, min(self._focused_index, cnt - 1)) if cnt > 0 else 0
 
-        for offset, it in enumerate(items_to_render):
-            shortcut_num = offset + 1
-            card = PhotoCardWidget(it, index=shortcut_num)
-            card.setFixedWidth(adaptive_w)
-            if view_mode == "ab_compare":
-                if offset == 0:
-                    card.key_label.setText(t("card.ab_benchmark"))
-                    card.key_label.setStyleSheet("""
-                        color: #fbbf24;
-                        font-size: 11px;
-                        font-weight: 700;
-                        background-color: #272215;
-                        border: 1px solid #78350f;
-                        border-radius: 3px;
-                        padding: 1px 6px;
-                    """)
-                else:
-                    cand_num_str = f"{self._cand_index + 1}/{len(candidates)}" if candidates else "1/1"
-                    card.key_label.setText(t("card.ab_challenger", pos=cand_num_str))
-                    card.key_label.setStyleSheet("""
-                        color: #38bdf8;
-                        font-size: 11px;
-                        font-weight: 700;
-                        background-color: #162432;
-                        border: 1px solid #0369a1;
-                        border-radius: 3px;
-                        padding: 1px 6px;
-                    """)
-
-            card_pos = offset
-            def make_click_handler(pos):
-                def handler(stem):
-                    self._focused_index = pos
-                    self._update_card_focus()
-                    self._on_item_toggled(stem)
-                return handler
-
-            card.toggled.connect(make_click_handler(card_pos))
-            self.h_layout.addWidget(card)
-            self.cards.append(card)
-
+        self._display_items = items_to_render
+        self._adaptive_width = adaptive_w
+        self._cards_by_index = {}
+        self._virtual = not self.is_ab_mode and cnt > 24
+        self.container.setMinimumWidth(cnt*adaptive_w + max(0, cnt-1)*12 + 24)
+        self._materialize_cards()
         self._update_card_focus()
-        if view_mode == "ab_compare":
+        self._update_visible_previews()
+        if self.is_ab_mode:
             self.scroll.horizontalScrollBar().setValue(0)
 
-    def _update_card_focus(self):
-        """更新焦点卡片高亮与视口自动居中滚动"""
-        for idx, card in enumerate(self.cards):
-            card.set_focused(idx == self._focused_index)
-        if 0 <= self._focused_index < len(self.cards):
-            self.scroll.ensureWidgetVisible(self.cards[self._focused_index], 50, 0)
-        if not self.is_ab_mode and len(self.cards) > 4:
-            self.btn_prev_page.setEnabled(self._focused_index > 0)
-            self.btn_next_page.setEnabled(self._focused_index < len(self.cards) - 1)
+    def _make_card(self, offset):
+        it = self._display_items[offset]
+        card = PhotoCardWidget(it, index=offset+1, defer_images=True)
+        card.setFixedWidth(self._adaptive_width)
+        if self.is_ab_mode:
+            card.key_label.setText(t('card.ab_benchmark') if offset == 0 else t('card.ab_challenger', pos=str(self._cand_index+1)))
+        def toggled(stem, pos=offset):
+            self._focused_index = pos
+            self._update_card_focus()
+            self._on_item_toggled(stem)
+        card.toggled.connect(toggled)
+        card.rejection_toggled.connect(self.rejection_toggled.emit)
+        card.double_clicked.connect(self.item_zoom_requested.emit)
+        return card
 
-    def focus_next(self) -> bool:
-        """移动焦点游标到下一张卡片 (若在 A/B 模式则切换候选)"""
+    def _materialize_cards(self):
+        count = len(self._display_items)
+        if self._virtual:
+            stride = self._adaptive_width+12
+            left = max(0, self.scroll.horizontalScrollBar().value()//stride-1)
+            right = min(count, (self.scroll.horizontalScrollBar().value()+max(400, self.scroll.viewport().width()))//stride+3)
+            wanted = set(range(left, right))
+        else:
+            wanted = set(range(count))
+        if wanted == set(self._cards_by_index) and getattr(self, "_materialized_width", 0) == self._adaptive_width:
+            return
+        self._materialized_width = self._adaptive_width
+        # At most a viewport plus two buffered slots are constructed for long lists.
+        while self.h_layout.count():
+            layout_item = self.h_layout.takeAt(0)
+            del layout_item
+        for index in set(self._cards_by_index)-wanted:
+            card = self._cards_by_index.pop(index)
+            card.hide()
+            card.setParent(None)
+            card.deleteLater()
+        if self._virtual and wanted:
+            self.h_layout.addSpacing(min(wanted)*(self._adaptive_width+12))
+        for index in sorted(wanted):
+            if index not in self._cards_by_index:
+                self._cards_by_index[index] = self._make_card(index)
+            self.h_layout.addWidget(self._cards_by_index[index])
+        if self._virtual and wanted:
+            remaining = count-max(wanted)-1
+            if remaining:
+                self.h_layout.addSpacing(remaining*(self._adaptive_width+12))
+        self.cards = [self._cards_by_index[i] for i in sorted(self._cards_by_index)]
+        for index, card in self._cards_by_index.items():
+            card.set_focused(index == self._focused_index)
+
+    def set_prefetch_items(self, items):
+        self._prefetch_items = list(items)[:16]
+        self._update_visible_previews()
+
+    def _update_visible_previews(self):
+        if not hasattr(self, 'preview_loader'):
+            return
+        self._materialize_cards()
+        stride = self._adaptive_width+12
+        left = max(0, self.scroll.horizontalScrollBar().value()//stride-1)
+        right = min(len(self._display_items), (self.scroll.horizontalScrollBar().value()+max(400, self.scroll.viewport().width()))//stride+3)
+        specs = []
+        for index, card in self._cards_by_index.items():
+            if self.is_ab_mode or left <= index < right:
+                spec = card._preview_spec
+                cached = preview_cache.peek(spec)
+                if not card._images_loaded and cached is not None:
+                    card.apply_preview(*cached)
+                specs.append(spec)
+            elif card._images_loaded:
+                card.release_preview()
+        specs.extend(PreviewSpec.from_item(it) for it in self._prefetch_items)
+        self.preview_loader.set_wanted(specs)
+
+    def _on_preview_ready(self, key, full, face, error):
+        # The active card's content key is the authority, including rotation/crop.
+        for card in self.cards:
+            if card._preview_spec.key == key:
+                card.apply_preview(full, face, error)
+
+    def _update_card_focus(self):
+        for index, card in self._cards_by_index.items():
+            card.set_focused(index == self._focused_index)
+        if self._virtual:
+            start = self._focused_index*(self._adaptive_width+12)
+            bar = self.scroll.horizontalScrollBar()
+            if start < bar.value():
+                bar.setValue(start)
+            elif start+self._adaptive_width > bar.value()+self.scroll.viewport().width():
+                bar.setValue(start+self._adaptive_width-self.scroll.viewport().width()+24)
+            self._materialize_cards()
+            self._update_visible_previews()
+        elif self._focused_index in self._cards_by_index:
+            self.scroll.ensureWidgetVisible(self._cards_by_index[self._focused_index], 50, 0)
+        if not self.is_ab_mode and len(self._display_items) > 4:
+            self.btn_prev_page.setEnabled(self._focused_index > 0)
+            self.btn_next_page.setEnabled(self._focused_index < len(self._display_items)-1)
+
+    def focus_next(self):
         if self.is_ab_mode:
             return self.next_candidate()
-        if self._focused_index < len(self.cards) - 1:
+        if self._focused_index < len(self._display_items)-1:
             self._focused_index += 1
             self._update_card_focus()
             return True
         return False
 
-    def focus_prev(self) -> bool:
-        """移动焦点游标到上一张卡片 (若在 A/B 模式则切换候选)"""
+    def focus_prev(self):
         if self.is_ab_mode:
             return self.prev_candidate()
         if self._focused_index > 0:
@@ -970,12 +984,17 @@ class GroupComparisonWidget(QWidget):
             return True
         return False
 
+    def get_focused_item(self) -> Optional[ImageItem]:
+        """获取当前焦点照片 (供 F/Z/P/X 快捷键直达)"""
+        if 0 <= self._focused_index < len(self._display_items):
+            return self._display_items[self._focused_index]
+        return self._display_items[0] if self._display_items else None
+
     def toggle_focused_item(self):
-        """切换当前焦点卡片的精选状态 (若在 A/B 模式则晋级候选)"""
         if self.is_ab_mode:
             self.promote_candidate()
-        elif 0 <= self._focused_index < len(self.cards):
-            self.cards[self._focused_index]._on_toggle()
+        elif self._focused_index in self._cards_by_index:
+            self._cards_by_index[self._focused_index]._on_toggle()
 
     def clear_group_selections(self) -> int:
         """清空当前组所有照片的精选状态"""
@@ -1032,12 +1051,16 @@ class GroupComparisonWidget(QWidget):
         cand_item = candidates[idx]
 
         cand_item.is_selected = True
-        cand_item.is_vetoed = False
         cand_item.is_manually_modified = True
+        cand_item.manual_choice = True
+        import time
+        cand_item.manual_choice_order = time.time_ns()
 
         if ref_item.stem != cand_item.stem:
+            ref_item._before_promotion = (ref_item.manual_choice, ref_item.is_manually_modified, ref_item.is_selected)
             ref_item.is_selected = False
             ref_item.is_manually_modified = True
+            ref_item.manual_choice = False
 
         # 发送专门的晋级信号通知主窗口 (不发送 item_selection_toggled，彻底杜绝二次反转导致两个都落选)
         self.candidate_promoted.emit(ref_item.stem, cand_item.stem)
@@ -1045,15 +1068,13 @@ class GroupComparisonWidget(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if self.cards:
-            items = [c.item for c in self.cards]
-            adaptive_w = self._calculate_adaptive_width(len(self.cards), items)
-            if self.is_ab_mode:
-                self.h_layout.setAlignment(Qt.AlignCenter)
-            else:
-                self.h_layout.setAlignment(Qt.AlignLeft)
+        if self._display_items:
+            self._adaptive_width = self._calculate_adaptive_width(len(self._display_items), self._display_items)
             for card in self.cards:
-                card.setFixedWidth(adaptive_w)
+                card.setFixedWidth(self._adaptive_width)
+            self.container.setMinimumWidth(len(self._display_items)*(self._adaptive_width+12)+12)
+            if hasattr(self, '_viewport_timer'):
+                self._viewport_timer.start()
 
     def _on_prev_page(self):
         if self.is_ab_mode:
@@ -1077,9 +1098,8 @@ class GroupComparisonWidget(QWidget):
         self.item_selection_toggled.emit(stem)
 
     def trigger_shortcut(self, index: int):
-        if 1 <= index <= len(self.cards):
-            card = self.cards[index - 1]
-            card._on_toggle()
+        if index-1 in self._cards_by_index:
+            self._cards_by_index[index-1]._on_toggle()
 
     def refresh_views(self):
         for c in self.cards:
@@ -1089,4 +1109,8 @@ class GroupComparisonWidget(QWidget):
         """响应多语言切换刷新对比工作台界面"""
         self.btn_promote.setText(t("card.btn_promote"))
         self._render_current_page()
+
+    def closeEvent(self, event):
+        self.preview_loader.close()
+        super().closeEvent(event)
 

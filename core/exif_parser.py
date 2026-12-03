@@ -36,6 +36,10 @@ class ExifParser:
         meta = ExifMetadata()
         path = Path(image_path)
 
+        from utils.raw_preview import is_raw_file
+        if is_raw_file(path):
+            return cls._parse_raw_exif(path, meta)
+
         try:
             with Image.open(path) as img:
                 exif_raw = img.getexif()
@@ -99,6 +103,60 @@ class ExifParser:
         except Exception:
             cls._fallback_file_time(path, meta)
 
+        return meta
+
+    @classmethod
+    def _parse_raw_exif(cls, path: Path, meta: ExifMetadata) -> ExifMetadata:
+        """使用 exifread 解析纯 RAW 文件的拍摄时间与曝光三要素"""
+        try:
+            import exifread
+            with path.open("rb") as f:
+                tags = exifread.process_file(f, details=False)
+            dt_tag = tags.get("EXIF DateTimeOriginal") or tags.get("Image DateTime")
+            sub_tag = tags.get("EXIF SubSecTimeOriginal")
+            if dt_tag:
+                try:
+                    base_dt = datetime.strptime(str(dt_tag).strip()[:19], "%Y:%m:%d %H:%M:%S")
+                    sub_micro = 0
+                    if sub_tag:
+                        clean_sub = "".join(filter(str.isdigit, str(sub_tag)))[:6]
+                        if clean_sub:
+                            sub_micro = int(clean_sub.ljust(6, "0"))
+                    meta.capture_time = base_dt.replace(microsecond=sub_micro)
+                    meta.subsecond = sub_micro
+                except Exception:
+                    cls._fallback_file_time(path, meta)
+            else:
+                cls._fallback_file_time(path, meta)
+
+            meta.camera_make = str(tags.get("Image Make", "")).strip()
+            meta.camera_model = str(tags.get("Image Model", "")).strip()
+            meta.lens_model = str(tags.get("EXIF LensModel", "")).strip()
+            iso_tag = tags.get("EXIF ISOSpeedRatings")
+            if iso_tag:
+                try:
+                    meta.iso = int(str(iso_tag).strip().split()[0])
+                except (ValueError, TypeError):
+                    pass
+            f_tag = tags.get("EXIF FNumber")
+            if f_tag and getattr(f_tag, "values", None):
+                try:
+                    val = f_tag.values[0]
+                    meta.f_number = float(val.num) / float(val.den) if getattr(val, "den", 0) else float(val)
+                except Exception:
+                    pass
+            fl_tag = tags.get("EXIF FocalLength")
+            if fl_tag and getattr(fl_tag, "values", None):
+                try:
+                    val = fl_tag.values[0]
+                    meta.focal_length = float(val.num) / float(val.den) if getattr(val, "den", 0) else float(val)
+                except Exception:
+                    pass
+            exp_tag = tags.get("EXIF ExposureTime")
+            if exp_tag:
+                meta.exposure_time = str(exp_tag).strip()
+        except Exception:
+            cls._fallback_file_time(path, meta)
         return meta
 
     @staticmethod

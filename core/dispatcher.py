@@ -4,17 +4,18 @@
 """
 
 import json
+import hashlib
 import shutil
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from typing import List, Dict, Optional, Tuple
+from typing import List, Dict, Optional, Tuple, Callable
 
 from core.data_models import ImageItem
 
 
 class DispatchMode(str, Enum):
-    MOVE = "move"  # 移动 (默认，不占用多余硬盘空间)
+    MOVE = "move"  # 仅供显式请求移动的调用者使用
     COPY = "copy"  # 复制 (保留原文件完全不动)
 
 
@@ -25,10 +26,11 @@ class PhotoDispatcher:
     def dispatch(
         items: List[ImageItem],
         target_dir: Optional[str | Path] = None,
-        mode: DispatchMode = DispatchMode.MOVE,
+        mode: DispatchMode = DispatchMode.COPY,
         folder_name: str = "_精选",
         export_jpg: bool = True,
-        export_raw: bool = True
+        export_raw: bool = True,
+        progress_callback: Optional[Callable[[int, int, str], None]] = None,
     ) -> Tuple[int, int, Path]:
         """
         执行精选照片及其配对 RAW 文件的归档分流。
@@ -36,9 +38,10 @@ class PhotoDispatcher:
         :param items: 已分析并标记 is_selected 的照片列表
         :param target_dir: 目标父目录 (若为 None，则取首张照片所在目录)
         :param mode: 移动或复制
-        :param folder_name: 精选子文件夹名称
+        :param folder_name: 精选子文件夹名称 (为空字符串时直接写入 target_dir)
         :param export_jpg: 是否导出 JPG 照片 (默认 True)
         :param export_raw: 是否导出 RAW 底片 (默认 True)
+        :param progress_callback: 可选进度回调 (current_idx, total_count, stem)
         :return: (精选JPG数量, 联动RAW数量, 精选文件夹路径)
         """
         selected_items = [it for it in items if it.is_selected]
@@ -51,14 +54,15 @@ class PhotoDispatcher:
         else:
             base_dir = Path(target_dir)
 
-        dest_dir = base_dir / folder_name
+        dest_dir = (base_dir / folder_name) if folder_name else base_dir
         dest_dir.mkdir(parents=True, exist_ok=True)
 
         manifest_entries: List[Dict[str, str]] = []
         jpg_count = 0
         raw_count = 0
+        total_selected = len(selected_items)
 
-        for it in selected_items:
+        for idx, it in enumerate(selected_items, start=1):
             manifest_entry = {
                 "stem": it.stem,
                 "original_jpg": "",
@@ -68,8 +72,10 @@ class PhotoDispatcher:
                 "mode": mode.value
             }
 
-            # 1. 处理 JPG 文件 (若开启 export_jpg)
-            if export_jpg and it.jpg_path and it.jpg_path.exists():
+            is_raw_only = bool(it.raw_path and it.jpg_path and it.jpg_path.resolve() == it.raw_path.resolve())
+
+            # 1. 处理 JPG 文件 (若开启 export_jpg 且非纯 RAW 条目)
+            if not is_raw_only and export_jpg and it.jpg_path and it.jpg_path.exists():
                 src_jpg = it.jpg_path
                 dst_jpg = dest_dir / src_jpg.name
                 dst_jpg = PhotoDispatcher._resolve_duplicate_name(dst_jpg)
@@ -82,7 +88,10 @@ class PhotoDispatcher:
                 else:
                     shutil.copy2(src_jpg, dst_jpg)
 
-                it.jpg_path = dst_jpg
+                if mode == DispatchMode.MOVE:
+                    it.jpg_path = dst_jpg
+                else:
+                    manifest_entry['sha256_jpg'] = PhotoDispatcher._sha256(dst_jpg)
                 jpg_count += 1
 
             # 2. 联动处理配对 RAW 文件 (若开启 export_raw)
@@ -99,11 +108,20 @@ class PhotoDispatcher:
                 else:
                     shutil.copy2(src_raw, dst_raw)
 
-                it.raw_path = dst_raw
+                if mode == DispatchMode.MOVE:
+                    it.raw_path = dst_raw
+                else:
+                    manifest_entry['sha256_raw'] = PhotoDispatcher._sha256(dst_raw)
                 raw_count += 1
 
             if manifest_entry["original_jpg"] or manifest_entry["original_raw"]:
                 manifest_entries.append(manifest_entry)
+
+            if progress_callback is not None:
+                try:
+                    progress_callback(idx, total_selected, it.stem)
+                except Exception:
+                    pass
 
         # 3. 写入撤销清单 (Undo Manifest)，保障数据安全
         manifest_path = dest_dir / ".keepcut_undo_manifest.json"
@@ -138,26 +156,47 @@ class PhotoDispatcher:
         restored_jpg = 0
         restored_raw = 0
 
+        operations = []
         for entry in data.get("entries", []):
-            if entry.get("target_jpg"):
-                tgt_jpg = Path(entry["target_jpg"])
-                orig_jpg = Path(entry["original_jpg"])
-                if tgt_jpg.exists():
-                    orig_jpg.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.move(tgt_jpg, orig_jpg)
-                    restored_jpg += 1
-
-            if entry.get("target_raw"):
-                tgt_raw = Path(entry["target_raw"])
-                orig_raw = Path(entry["original_raw"])
-                if tgt_raw.exists():
-                    orig_raw.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.move(tgt_raw, orig_raw)
-                    restored_raw += 1
+            mode = entry.get('mode', data.get('mode', 'move'))
+            if mode not in ('copy', 'move'):
+                raise ValueError('不支持的撤销记录类型')
+            for kind in ('jpg', 'raw'):
+                if not entry.get('target_' + kind):
+                    continue
+                target = Path(entry['target_' + kind])
+                original = Path(entry['original_' + kind])
+                # A manifest must never authorize deleting unrelated files.
+                if (target.is_symlink() or target.resolve().parent != target_path.resolve()
+                        or target.resolve() == original.resolve()):
+                    raise ValueError('撤销记录的文件位置无效')
+                if not target.exists():
+                    continue
+                if mode == 'copy':
+                    checksum = entry.get('sha256_' + kind)
+                    if not checksum or PhotoDispatcher._sha256(target) != checksum:
+                        raise ValueError('导出副本已修改，已保留；请手动处理：' + target.name)
+                elif original.exists():
+                    raise FileExistsError('原位置已有文件，已停止撤销以避免覆盖：' + original.name)
+                operations.append((kind, mode, target, original))
+        # Validate every entry before changing any files.
+        for kind, mode, target, original in operations:
+            if mode == 'copy':
+                target.unlink()
+            else:
+                original.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(target, original)
+            restored_jpg += kind == 'jpg'
+            restored_raw += kind == 'raw'
 
         # 清除清单文件
         manifest_path.unlink(missing_ok=True)
         return restored_jpg, restored_raw
+
+    @staticmethod
+    def _sha256(path: Path) -> str:
+        with path.open('rb') as stream:
+            return hashlib.file_digest(stream, 'sha256').hexdigest()
 
     @staticmethod
     def _resolve_duplicate_name(target_path: Path) -> Path:

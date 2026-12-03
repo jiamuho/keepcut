@@ -21,6 +21,122 @@ def qapp():
     yield app
 
 
+@pytest.fixture(autouse=True)
+def isolated_photo_feedback(tmp_path, monkeypatch):
+    """UI test actions must never modify the photographer's real profile."""
+    from learner.photo_feedback import PhotoFeedbackStore
+    from utils.i18n import i18n
+    monkeypatch.setattr('ui.main_window.PhotoFeedbackStore', lambda: PhotoFeedbackStore(tmp_path / 'feedback.json'))
+    from utils.preview_cache import PreviewCache
+    cache = PreviewCache(tmp_path / 'previews')
+    monkeypatch.setattr('ui.widgets.comparison_view.preview_cache', cache)
+    monkeypatch.setattr('ui.preview_loader.preview_cache', cache)
+    monkeypatch.setattr(i18n, '_config_file', tmp_path / 'settings.json')
+    previous_language = i18n.language
+    i18n.language = 'zh'
+    yield
+    i18n.language = previous_language
+
+
+def test_review_and_global_selection_keep_real_burst_boundaries(qapp, tmp_path):
+    from PIL import Image
+    from core.ranker import PhotoRanker
+    from learner.photo_feedback import PhotoFeedbackStore
+    items = []
+    for i in range(4):
+        path = tmp_path / f'real_{i}.jpg'
+        Image.new('RGB', (80, 100), (30+i*20, 50, 60)).save(path)
+        items.append(ImageItem(path.stem, path, quality_state='pass', final_score=80-i))
+    groups = [BurstGroup('g1', items[:2]), BurstGroup('g2', items[2:])]
+    for group in groups:
+        PhotoRanker().rank_group(group)
+    window = MainWindow()
+    window.items, window.groups = items, groups
+    window._refresh_group_list()
+    window.active_group = BurstGroup('ALL', items)
+    window.comp_view.set_all_items(items)
+    window.comp_view.load_group(window.active_group)
+    window._on_item_toggle_requested(items[1].stem)
+    # Manual multi-pick: picking items[1] keeps existing pick items[0] in groups[0].
+    assert groups[0].selected_items == [items[0], items[1]]
+    assert groups[1].selected_items == [items[2]]
+    # Unpicking items[0] leaves items[1] selected without clearing the whole group.
+    window._on_item_toggle_requested(items[0].stem)
+    assert groups[0].selected_items == [items[1]]
+    # An explicit override of a review photo must not erase its technical warning.
+    items[3].quality_state = 'review'
+    items[3].quality_reasons = ['遮挡']
+    window._on_item_toggle_requested(items[3].stem)
+    assert groups[1].selected_items == [items[2], items[3]]
+    assert items[3].quality_state == 'review'
+    restored = PhotoFeedbackStore(window.photo_feedback.path)
+    assert restored.records[items[3].content_id]['manual_choice'] is True
+    window.comp_view.apply_criteria({'scope': 'all', 'status': 'review'})
+    assert window.comp_view._get_display_items() == [items[3]]
+    # Deselecting the last selected item in an album collection only clears the target's actual burst.
+    window._on_item_toggle_requested(items[1].stem)
+    assert not groups[0].selected_items
+    assert groups[1].selected_items == [items[2], items[3]]
+    window.comp_view.load_group(groups[1])
+    window.comp_view.apply_criteria({'scope': 'group', 'status': 'all'})
+    card = next(c for c in window.comp_view.cards if c.item is items[3])
+    card.reject_btn.click()
+    assert items[3].user_rejected and items[3].quality_state == 'review'
+    assert groups[1].selected_items == [items[2]]
+    assert window.photo_feedback.records[items[3].content_id]['user_rejected'] is True
+    window.close()
+
+
+def test_photo_cards_never_overlap_in_long_bursts(qapp, tmp_path):
+    from PIL import Image
+    path = tmp_path/'frame.jpg'
+    Image.new('RGB', (200, 300), 'gray').save(path)
+    items = [ImageItem(str(i), path, quality_state='review', quality_reasons=['软焦待复核']) for i in range(6)]
+    view = GroupComparisonWidget()
+    view.resize(1100, 900)
+    view.load_group(BurstGroup('long', items))
+    view.show()
+    qapp.processEvents()
+    for left, right in zip(view.cards, view.cards[1:]):
+        assert left.geometry().right() < right.geometry().left()
+    assert view.scroll.horizontalScrollBar().maximum() > 0
+    assert all(card.score_hud.toolTip() == '软焦待复核' for card in view.cards)
+    view.close()
+
+
+def test_history_is_visible_but_not_counted_as_current_exclusions(qapp, tmp_path, monkeypatch):
+    from PIL import Image
+    from learner.photo_feedback import content_id
+    from PySide6.QtWidgets import QTextBrowser
+    path = tmp_path/'historical.jpg'
+    Image.new('RGB', (100, 150), 'gray').save(path)
+    item = ImageItem(path.stem, path, quality_state='pass')
+    window = MainWindow()
+    window.photo_feedback.records[content_id(item)] = {'source': {'path': 'prior-conversation.json'}, 'user_rejected': True}
+    window.photo_feedback.apply(item)
+    group = BurstGroup('one', [item])
+    window._on_analysis_finished([item], [group])
+    bar = window.filter_sort_bar
+    assert bar.cmb_status.findData('rejected') == -1
+    assert not bar.btn_history.isHidden()
+    assert window.comp_view.cards[0].badge_label.text() == '历史排除'
+    captured = []
+    def show(dialog):
+        captured.append(dialog.findChild(QTextBrowser).toPlainText())
+        return 0
+    monkeypatch.setattr('ui.main_window.QDialog.exec', show)
+    bar.btn_history.click()
+    assert 'historical' in captured[0] and '此前导入' in captured[0]
+    assert '不计入' in captured[0]
+    # Clicking Exclude records the user's actual action, distinct from the import.
+    window.comp_view.cards[0].reject_btn.click()
+    assert item.user_excluded
+    assert bar.cmb_status.findData('rejected') >= 0
+    window.comp_view.cards[0].reject_btn.click()
+    assert not item.user_excluded and bar.cmb_status.findData('rejected') == -1
+    window.close()
+
+
 def test_main_window_instantiation(qapp):
     """测试主窗口与各子控件正常初始化无崩溃"""
     window = MainWindow()
@@ -97,13 +213,14 @@ def test_scenario_filter_widget(qapp):
     """测试场景过滤专业分类集：整行通栏列表，徽章与切换正常"""
     from ui.widgets.scenario_filter import ScenarioFilterWidget
     widget = ScenarioFilterWidget()
-    assert widget.height() == 110
+    assert widget.height() == 140
     assert widget.card_all.isChecked() is True
 
-    # 验证徽章刷新
-    widget.update_counts(65, 40, 15)
+    # 验证徽章刷新 (含待复核计数)
+    widget.update_counts(65, 40, 15, review_count=22)
     assert widget.card_all.badge.text() == "65 组"
     assert widget.card_selected.badge.text() == "40 张"
+    assert widget.card_review.badge.text() == "22 张"
     assert widget.card_vetoed.badge.text() == "15 张"
 
     # 验证切换
@@ -113,6 +230,10 @@ def test_scenario_filter_widget(qapp):
     assert clicked_id == [1]
     assert widget.card_selected.isChecked() is True
     assert widget.card_all.isChecked() is False
+
+    widget.set_current_row(3)
+    assert clicked_id == [1, 3]
+    assert widget.card_review.isChecked() is True
 
 
 def test_in_place_toggle_and_pagination(qapp, tmp_path):
@@ -150,7 +271,7 @@ def test_in_place_toggle_and_pagination(qapp, tmp_path):
     items[0].is_selected = True
     comp_view.update_card_state("P_00")
     assert id(comp_view.cards[0]) == orig_card_id
-    assert "智能精选" in comp_view.cards[0].badge_label.text()
+    assert comp_view.cards[0].badge_label.text() == "★ 精选"
 
     # 验证一键清空本组精选
     cleared = comp_view.clear_group_selections()
@@ -261,7 +382,7 @@ def test_modern_ui_redesign_components(qapp, tmp_path):
     window = MainWindow()
     assert hasattr(window, "cluster_switcher")
     assert hasattr(window, "scenario_filter")
-    assert window.scenario_filter.height() == 110
+    assert window.scenario_filter.height() == 140
 
 
 def test_v2_2_ui_refinements_and_workflow_guards(qapp, tmp_path):
@@ -277,9 +398,9 @@ def test_v2_2_ui_refinements_and_workflow_guards(qapp, tmp_path):
     it.veto_reason = "闭眼"
 
     card = PhotoCardWidget(it, index=1)
-    assert "!" in card.badge_label.text()
-    assert "#fde047" in card.badge_label.text()
-    assert "闭眼" in card.badge_label.text()
+    assert card.badge_label.text() == "技术问题"
+    assert card.badge_label.toolTip() == it.veto_reason
+    assert "闭眼" in card.badge_label.toolTip()
     assert card.lbl_score_summary.text() == "JPG"
 
     # 2. 验证 RAW 配对纯净格式显示
@@ -310,7 +431,7 @@ def test_v2_2_ui_refinements_and_workflow_guards(qapp, tmp_path):
     assert item_widget is not None
     unpicked_lbl = item_widget.findChildren(object)[-1]  # 最后一个为 pick 状态标签
     assert "无" in unpicked_lbl.text()
-    assert "#52525b" in unpicked_lbl.styleSheet()
+    assert "background: transparent" in unpicked_lbl.styleSheet()
 
     # 6. 验证顶部筛选排序预留栏已装配至右侧工作区 (36px 黄金规格)
     assert hasattr(window, "filter_sort_bar")
@@ -958,7 +1079,8 @@ def test_sidebar_pure_chinese_and_photo_card_score_badge_and_hundred_scale_hud(q
     hud_text = card.score_hud.lbl_text.text()
     assert "清晰" in hud_text
     assert "眼神" in hud_text
-    assert "视角" in hud_text
+    assert "角度参考" in hud_text
+    assert "黄金" not in hud_text
     assert "神态" in hud_text
     # 验证绝无生硬的度数与令人困惑的姿态
     assert "°" not in hud_text
@@ -985,8 +1107,8 @@ def test_culling_criteria_dialog(qapp):
     # 验证含有零黑盒漂移的专业摄影说明
     labels = dialog.findChildren(QLabel)
     all_text = " ".join([l.text() for l in labels])
-    assert "行业级人像黄金初选准则" in all_text
-    assert "绝不在后台暗中篡改规则" in all_text
+    assert "技术检查与人工偏好" in all_text
+    assert "复核不等于废片" in all_text
     dialog.close()
 
 
@@ -998,26 +1120,13 @@ def test_retention_policy_and_cluster_and_icons(qapp):
 
     # 1. 验证保留策略三张卡片右侧框规格完全统一 (78x24px) 且文案通俗直观
     setup = ProjectSetupWidget()
-    assert len(setup.policy_cards) == 3
-    card0, card1, card2 = setup.policy_cards
-
-    assert card0.title_label.text() == "单张精选"
-    assert card0.sub_label.text() == "每组仅保留最优 1 张"
-    assert card0.tag_label.text() == "保留 1 张"
-    assert card0.tag_label.width() == 78
-    assert card0.tag_label.height() == 24
-
-    assert card1.title_label.text() == "优选双张"
-    assert card1.sub_label.text() == "每组保留前 2 张备选"
-    assert card1.tag_label.text() == "保留 2 张"
-    assert card1.tag_label.width() == 78
-    assert card1.tag_label.height() == 24
-
-    assert card2.title_label.text() == "择优双选"
-    assert card2.sub_label.text() == "若前两张同样出色，自动同时保留"
-    assert card2.tag_label.text() == "保留 1~2 张"
-    assert card2.tag_label.width() == 78
-    assert card2.tag_label.height() == 24
+    assert not hasattr(setup, 'policy_cards')
+    assert not hasattr(setup, 'lbl_policy_header')
+    assert setup.lbl_selection_rule.text() == "AI 每组最多推荐 1 张，审核时支持人工同组多选或整组不选"
+    emitted = []
+    setup.start_analysis_clicked.connect(lambda *args: emitted.append(args))
+    setup._on_start_clicked()
+    assert emitted == [(1, False, 'standard')]
 
     # 2. 验证相似照片去重三档按钮通俗文案
     switcher = ClusterToleranceWidget()
@@ -1045,10 +1154,9 @@ def test_i18n_language_toggle(qapp):
     assert window.btn_open_folder.text() == "打开相册"
     assert window.btn_dispatch.text() == "导出精选"
     assert window.setup_view.empty_title.text() == "拖拽照片文件夹至此"
-    assert window.setup_view.policy_cards[0].title_label.text() == "单张精选"
-    assert window.setup_view.policy_cards[1].title_label.text() == "优选双张"
-    assert window.setup_view.policy_cards[2].title_label.text() == "择优双选"
+    assert window.setup_view.lbl_selection_rule.text() == "AI 每组最多推荐 1 张，审核时支持人工同组多选或整组不选"
     assert window.scenario_filter.card_selected.raw_title == "智能精选"
+    assert window.scenario_filter.card_review.raw_title == "待复核"
     assert window.cluster_switcher.btn_cons.lbl_title.text() == "轻度去重"
     assert window.cluster_switcher.btn_std.lbl_title.text() == "标准"
     assert window.cluster_switcher.btn_agg.lbl_title.text() == "强力去重"
@@ -1058,11 +1166,10 @@ def test_i18n_language_toggle(qapp):
     assert window.btn_open_folder.text() == "Open Folder"
     assert window.btn_dispatch.text() == "Export Picks"
     assert window.setup_view.empty_title.text() == "Drag & Drop Photo Folder Here"
-    assert window.setup_view.policy_cards[0].title_label.text() == "Single Pick"
-    assert window.setup_view.policy_cards[1].title_label.text() == "Top 2 Picks"
-    assert window.setup_view.policy_cards[2].title_label.text() == "Smart Dual"
+    assert "at most 1" in window.setup_view.lbl_selection_rule.text().lower()
     assert window.scenario_filter.card_all.raw_title == "All Photos"
     assert window.scenario_filter.card_selected.raw_title == "AI Picks"
+    assert window.scenario_filter.card_review.raw_title == "Needs Review"
     assert window.scenario_filter.card_vetoed.raw_title == "Rejects"
     assert window.cluster_switcher.btn_cons.lbl_title.text() == "Mild"
     assert window.cluster_switcher.btn_std.lbl_title.text() == "Standard"
@@ -1071,12 +1178,12 @@ def test_i18n_language_toggle(qapp):
     assert window.filter_sort_bar.cmb_status.itemText(0) == "All Photos"
     assert window.filter_sort_bar.cmb_status.itemText(1) == "Picks Only ★"
     assert window.filter_sort_bar.lbl_sort.text() == "Sort By"
-    assert window.filter_sort_bar.cmb_sort.itemText(0) == "AI Score"
+    assert window.filter_sort_bar.cmb_sort.itemText(0) == "Reference score"
 
     # 3. 还原切回中文模式
     i18n.language = "zh"
     assert window.btn_open_folder.text() == "打开相册"
-    assert window.setup_view.policy_cards[0].title_label.text() == "单张精选"
+    assert window.setup_view.lbl_selection_rule.text() == "AI 每组最多推荐 1 张，审核时支持人工同组多选或整组不选"
     assert window.cluster_switcher.btn_cons.lbl_title.text() == "轻度去重"
     window.close()
 
@@ -1111,18 +1218,18 @@ def test_preferences_dialog_export_and_language(qapp):
     # 测试邮箱与微信复制按钮及剪贴板交互
     from PySide6.QtWidgets import QApplication
     dialog.btn_copy_email.click()
+    assert dialog.btn_copy_email.text() in ("已复制!", "Copied!")
     QApplication.processEvents()
     clip_email = QApplication.clipboard().text()
     if clip_email:
         assert clip_email == "jiamu01@qq.com"
-    assert dialog.btn_copy_email.text() in ("已复制!", "Copied!")
 
     dialog.btn_copy_wechat.click()
+    assert dialog.btn_copy_wechat.text() in ("已复制!", "Copied!")
     QApplication.processEvents()
     clip_wechat = QApplication.clipboard().text()
     if clip_wechat:
         assert clip_wechat == "HOYJ0905"
-    assert dialog.btn_copy_wechat.text() in ("已复制!", "Copied!")
 
     dialog.close()
 

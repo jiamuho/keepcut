@@ -41,6 +41,8 @@ class FaceMetric:
     landmarks: List[List[float]] = field(default_factory=list)  # 5 关键点坐标 [[x,y],...]
     is_back_view: bool = False  # 是否为氛围背影/侧背影 (无正脸五官，豁免闭眼/表情质检)
     lighting_score: float = 75.0  # 面部光影与曝光质感评分 (0.0 ~ 100.0)
+    role: str = "unconfirmed"  # subject / group_member / background / unconfirmed
+    verified: bool = False
 
 
 @dataclass
@@ -74,6 +76,22 @@ class ImageItem:
     is_selected: bool = False  # 是否被选入精选
     is_manually_modified: bool = False  # 用户是否手动修改过选择状态
     rotation_angle: int = 0  # 自动直立旋转校正角度 (0, 90, 180, 270)
+    # Technical evidence never becomes an aesthetic label or a manual override.
+    quality_state: str = "unassessed"  # pass / review / failed
+    quality_reasons: List[str] = field(default_factory=list)
+    quality_evidence: Dict[str, Any] = field(default_factory=dict)
+    content_id: str = ""
+    user_preferred: bool = False
+    user_accepted: bool = False
+    user_rejected: bool = False
+    user_review_required: bool = False
+    manual_choice: Optional[bool] = None
+    manual_choice_order: int = 0
+    preferred_over: List[str] = field(default_factory=list)
+    user_excluded: bool = False  # Interactive exclusion, distinct from imported judgments.
+    feedback_origin: str = "none"
+    has_imported_feedback: bool = False
+    display_size: List[int] = field(default_factory=list)  # upright width, height
 
 
 @dataclass

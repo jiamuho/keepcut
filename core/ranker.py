@@ -1,6 +1,6 @@
 """
 多维度双层漏斗打分与选优决策器 (Multi-Stage Ranker & Selection Engine)
-根据硬指标门槛与软性美感加权，自动评选出连拍组中最优的一到两张
+通过技术检查后，以人工选择、相对偏好及组内参考分决定推荐，每组最多一张。
 """
 
 import math
@@ -19,8 +19,8 @@ class PhotoRanker:
     ):
         """
         :param weights: 软性指标权重字典 (总和应接近 1.0)
-        :param default_keep_count: 每组默认保留数量 (1 ~ 3)
-        :param dynamic_margin_ratio: 动态模式下，与第一名差距小于此比例时一同保留
+        :param default_keep_count: 兼容旧调用；当前始终最多一张
+        :param dynamic_margin_ratio: 兼容旧调用，不再自动多选
         """
         self.weights = weights or {
             "sharpness": 0.32,     # 人脸/眼部清晰度
@@ -35,10 +35,8 @@ class PhotoRanker:
     @staticmethod
     def _effective_sharpness(sharpness: float) -> float:
         """
-        基于光学 MTF 与人眼视网膜 Weber-Fechner 感知饱和定律的有效锐度压缩：
-        低于 750 时锐度细节与合焦差异极其关键，如实反映；
-        高于 750 (已达 2400万像素全画幅微米级睫毛毛孔真合焦) 时进行对数饱和压缩，
-        彻底抑制强反差高光边缘伪方差对五官神态与光影美感的干扰。
+        旧版锐度压缩参考曲线，抑制高反差边缘主导排序。
+        数值受图像分辨率和区域影响，不代表相机解析力或合焦认证。
         """
         if sharpness <= 750.0:
             return float(max(0.0, sharpness))
@@ -47,13 +45,8 @@ class PhotoRanker:
     @staticmethod
     def compute_portrait_pose_score(yaw: float, pitch: float, roll: float = 0.0) -> float:
         """
-        人像摄影黄金姿态角评分：
-        1. 0° ~ 36° 黄金半侧脸/正面脸 (秀出立体轮廓，得分 92~100)
-        2. 36° ~ 45° 经典侧脸回眸 (得分 80~92)
-        3. 45° ~ 60° 大幅度转头视线离开镜头依梯度递减 (得分 55~80)
-        4. -25° ~ 5° 自然平视与微收下巴显瘦黄金区 (得分 90~100)
-        5. -40° ~ -25° 唯美低头含蓄意境 (得分 80~90)
-        6. > 5° 仰拍露鼻孔严厉减分
+        保留旧版头部角度参考项，用于兼容现有个人权重。
+        它无法衡量全身动作、自然神态或构图，也不作为技术合格门槛。
         """
         abs_yaw = abs(yaw)
         if abs_yaw <= 36.0:
@@ -186,7 +179,8 @@ class PhotoRanker:
 
         # 多人合影联合评分修正：综合所有前景人脸的眼神与表情状态
         if getattr(item, "is_group_photo", False) and item.faces:
-            secondary_faces = [f for f in item.faces if f is not face and not f.is_back_view]
+            secondary_faces = [f for f in item.faces if f is not face and not f.is_back_view
+                               and (f.role == 'group_member' or item.quality_state == 'unassessed')]
             if secondary_faces:
                 sec_scores = []
                 for sf in secondary_faces:
@@ -244,49 +238,35 @@ class PhotoRanker:
         sorted_items = sorted(group.items, key=lambda x: x.final_score, reverse=True)
         group.best_item = sorted_items[0]
 
-        target_count = keep_count if keep_count is not None else self.default_keep_count
+        # Persist explicit human choices even across regrouping. Legacy in-memory
+        # corrections are migrated once; ranking itself never creates a human label.
+        for it in group.items:
+            if it.manual_choice is None and it.is_manually_modified:
+                it.manual_choice = bool(it.is_selected)
 
-        # 3. 标记精选与备选 (被一票否决的废片严禁保送为精选)
-        valid_items = [it for it in sorted_items if not it.is_vetoed and it.final_score > 0.0]
-
-        for it in sorted_items:
-            it.is_selected = False
-
-        if valid_items:
-            group.best_item = valid_items[0]
-            selected_count = 0
-            max_keep_cap = target_count + 1 if dynamic_keep else target_count
-
-            for idx, it in enumerate(valid_items):
-                if idx == 0:
-                    it.is_selected = True
-                    selected_count += 1
-                elif dynamic_keep:
-                    # 动态模式：第 2 名与第 1 名分差在 3% 以内，且在保留数量上限内，一同精选
-                    # 但若属于同构图背影/空镜 (无微表情差异)，绝不额外多选重复照片
-                    score_diff_ratio = (group.best_item.final_score - it.final_score) / max(group.best_item.final_score, 1e-4)
-                    is_within_margin = score_diff_ratio <= self.dynamic_margin_ratio
-                    is_under_cap = selected_count < max_keep_cap
-
-                    # 检查是否与第 1 名构图完全重合 (dhash 汉明距离极小且均为背影无表情差异)
-                    is_duplicate_back = False
-                    if (it.is_back_view or (it.primary_face and it.primary_face.is_back_view)) and group.best_item.dhash and it.dhash:
-                        try:
-                            dh1 = int(group.best_item.dhash, 16) if isinstance(group.best_item.dhash, str) else group.best_item.dhash
-                            dh2 = int(it.dhash, 16) if isinstance(it.dhash, str) else it.dhash
-                            h_dist = bin(dh1 ^ dh2).count("1")
-                            if h_dist <= 8:
-                                is_duplicate_back = True
-                        except Exception:
-                            pass
-
-                    it.is_selected = is_under_cap and is_within_margin and not is_duplicate_back
-                    if it.is_selected:
-                        selected_count += 1
-                else:
-                    it.is_selected = (idx < target_count)
+        explicit = [it for it in group.items if it.manual_choice is True]
+        automatic = [it for it in sorted_items
+                     if not it.is_vetoed and it.quality_state in ('pass', 'unassessed')
+                     and not it.user_rejected and not it.user_review_required
+                     and it.manual_choice is not False and it.final_score > 0]
+        # Directed comparisons apply only when the compared image is in this group.
+        # A relative winner is not silently turned into an absolute beauty label.
+        ids = {it.content_id for it in automatic if it.content_id}
+        wins = {it.content_id: len(set(it.preferred_over) & ids) for it in automatic}
+        losses = {uid: sum(uid in it.preferred_over for it in automatic) for uid in ids}
+        automatic.sort(key=lambda it: (wins.get(it.content_id, 0)-losses.get(it.content_id, 0),
+                                        it.user_preferred, it.user_accepted, it.final_score), reverse=True)
+        if explicit:
+            # AI automatic recommendation stays at most 1 per group,
+            # while explicit human selections allow keeping multiple photos in the same burst.
+            explicit_ids = {id(it) for it in explicit}
+            for it in group.items:
+                it.is_selected = id(it) in explicit_ids
+            group.best_item = max(explicit, key=lambda it: it.manual_choice_order)
         else:
-            # 整组全部为淘汰废片：首项仅作为组代表缩略图，状态保持淘汰，绝不保送精选
-            group.best_item = sorted_items[0]
-
+            chosen = automatic[0] if automatic else None
+            for it in group.items:
+                it.is_selected = it is chosen
+            if chosen:
+                group.best_item = chosen
         return group

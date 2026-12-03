@@ -5,6 +5,8 @@
 
 from pathlib import Path
 from typing import Optional, Tuple
+from collections import OrderedDict
+from threading import RLock
 import cv2
 import numpy as np
 from PIL import Image, ImageOps
@@ -12,13 +14,51 @@ from PySide6.QtGui import QImage, QPixmap, QImageReader, QTransform
 from PySide6.QtCore import Qt
 
 
+class _ImageCache(OrderedDict):
+    """Byte-bounded LRU; previews must not grow with the entire album."""
+    def __init__(self, limit):
+        super().__init__()
+        self.limit = limit
+        self.bytes = 0
+        self._lock = RLock()
+
+    @staticmethod
+    def _size(value):
+        return value.nbytes if isinstance(value, np.ndarray) else value.width()*value.height()*4
+
+    def get(self, key, default=None):
+        with self._lock:
+            if key not in self:
+                return default
+            self.move_to_end(key)
+            return super().get(key)
+
+    def __setitem__(self, key, value):
+        with self._lock:
+            if key in self:
+                self.bytes -= self._size(super().pop(key))
+            size = self._size(value)
+            if size > self.limit:
+                return
+            while self and self.bytes+size > self.limit:
+                _, old = super().popitem(last=False)
+                self.bytes -= self._size(old)
+            super().__setitem__(key, value)
+            self.bytes += size
+
+    def clear(self):
+        with self._lock:
+            super().clear()
+            self.bytes = 0
+
+
 class ImageIO:
     """图像读取与方向纠正统一接口，集成高性能内存 Pixmap 缓存池"""
 
-    _FACE_PIXMAP_CACHE: dict = {}
-    _FULL_PIXMAP_CACHE: dict = {}
-    _FACE_BUFFER_CACHE: dict = {}  # 存放小尺寸 RGB 人脸特写 numpy array (360x240)
-    _PREVIEW_BUFFER_CACHE: dict = {}  # 存放 1000px 缩略图 RGB numpy array
+    _FACE_PIXMAP_CACHE = _ImageCache(16*1024**2)
+    _FULL_PIXMAP_CACHE = _ImageCache(64*1024**2)
+    _FACE_BUFFER_CACHE = _ImageCache(16*1024**2)
+    _PREVIEW_BUFFER_CACHE = _ImageCache(64*1024**2)
 
     @classmethod
     def get_face_pixmap(cls, stem: str) -> Optional[QPixmap]:
@@ -96,11 +136,25 @@ class ImageIO:
     def read_cv2(image_path: str | Path) -> Optional[np.ndarray]:
         """
         安全读取图片为 BGR OpenCV 格式：
-        1. 兼容包含中文、空格及网络 SMB 路径 (\\\\192.168.1.188\\...)；
-        2. 基于 PIL ImageOps.exif_transpose 自动执行原生硬件级 EXIF 旋转；
-        3. 安全兜底采用二进制流从内存解码。
+        1. 支持纯 RAW 文件透明提取内嵌高清 JPEG 预览；
+        2. 兼容包含中文、空格及网络 SMB 路径 (\\\\192.168.1.188\\...)；
+        3. 基于 PIL ImageOps.exif_transpose 自动执行原生硬件级 EXIF 旋转；
+        4. 安全兜底采用二进制流从内存解码。
         """
-        path_str = str(Path(image_path))
+        from utils.raw_preview import is_raw_file, get_or_extract_raw_preview, extract_embedded_jpeg_bytes
+        target = Path(image_path)
+        if is_raw_file(target):
+            preview = get_or_extract_raw_preview(target)
+            if preview is not None:
+                target = preview
+            else:
+                # 磁盘缓存不可写时，直接从内存解码内嵌 JPEG 预览
+                jpeg_bytes = extract_embedded_jpeg_bytes(target)
+                if not jpeg_bytes:
+                    return None
+                arr = np.frombuffer(jpeg_bytes, dtype=np.uint8)
+                return cv2.imdecode(arr, cv2.IMREAD_COLOR)
+        path_str = str(target)
         try:
             # 优先使用 Pillow 的 ImageOps.exif_transpose 完美处理包括松下 Lumix 在内的所有厂商 EXIF 竖拍标记
             with Image.open(path_str) as pil_img:
@@ -134,7 +188,22 @@ class ImageIO:
         使用 Qt 官方推荐的 QImageReader 读取并自动处理 EXIF 旋转。
         支持叠加传入人脸自适应纠正的 rotation_angle (0, 90, 180, 270)。
         """
-        path_str = str(Path(image_path))
+        from utils.raw_preview import is_raw_file, get_or_extract_raw_preview, extract_embedded_jpeg_bytes
+        target = Path(image_path)
+        if is_raw_file(target):
+            preview = get_or_extract_raw_preview(target)
+            if preview is not None:
+                target = preview
+            else:
+                jpeg_bytes = extract_embedded_jpeg_bytes(target)
+                if not jpeg_bytes:
+                    return QPixmap()
+                pix = QPixmap()
+                pix.loadFromData(jpeg_bytes, "JPEG")
+                if rotation_angle != 0 and not pix.isNull():
+                    pix = pix.transformed(QTransform().rotate(rotation_angle), Qt.SmoothTransformation)
+                return pix
+        path_str = str(target)
         reader = QImageReader(path_str)
         reader.setAutoTransform(True)
 

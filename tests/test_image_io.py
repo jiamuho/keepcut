@@ -12,6 +12,23 @@ from PySide6.QtWidgets import QApplication
 from utils.image_io import ImageIO
 
 
+def test_preview_cache_is_byte_bounded_and_keeps_recent_images():
+    from utils.image_io import _ImageCache
+    cache = _ImageCache(600)
+    image = np.zeros((10, 10, 3), np.uint8)
+    cache['a'] = image
+    cache['b'] = image
+    assert cache.get('a') is image
+    cache['c'] = image
+    assert cache.get('b') is None
+    assert cache.get('a') is image and cache.get('c') is image
+    assert cache.bytes == 600
+    cache['huge'] = np.zeros((30, 30, 3), np.uint8)
+    assert cache.get('huge') is None and cache.bytes == 600
+    cache.clear()
+    assert cache.bytes == 0
+
+
 @pytest.fixture(scope="session")
 def qapp():
     app = QApplication.instance()

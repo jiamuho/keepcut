@@ -2,7 +2,7 @@
 相册导入与选片配置面板 (Project Setup & Ingestion Dashboard)
 对标 Aftershoot / Narrative Select 商业级设计规范：
 1. 顶部相册多文件层叠封面卡片：以真实照片呈现多文件相册堆叠视觉质感；
-2. 高对比度分段式策略卡片 (PolicyOptionCard)：彻底解决单选框不显眼、选中状态看不清的痛点；
+2. 三档分组粒度与固定的一张选片规则；
 3. 一体化进度条与操作流：零歧义、零冗余。
 """
 
@@ -12,7 +12,7 @@ from PySide6.QtCore import Qt, Signal, QRectF
 from PySide6.QtGui import QPainter, QColor, QPen, QPainterPath, QPixmap, QIcon
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame,
-    QProgressBar, QStackedWidget
+    QProgressBar, QStackedWidget, QCheckBox
 )
 
 from utils.image_io import ImageIO
@@ -88,117 +88,15 @@ class AlbumCoverStackWidget(QWidget):
             painter.drawText(badge_rect, Qt.AlignCenter, badge_text)
 
 
-class PolicyOptionCard(QFrame):
-    """高辨识度保留策略选择卡片 (彻底解决原 RadioButton 看不清、选中不明显痛点)"""
-    clicked = Signal(int)
-
-    def __init__(self, index: int, title: str, subtitle: str, tag: str, parent=None):
-        super().__init__(parent)
-        self.index = index
-        self.is_selected = False
-        self.setCursor(Qt.PointingHandCursor)
-        self.setFixedHeight(54)
-
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(14, 6, 14, 6)
-        layout.setSpacing(12)
-
-        # 单选状态圆圈图标 (● / ○)
-        self.indicator_label = QLabel("○")
-        self.indicator_label.setFixedWidth(22)
-        self.indicator_label.setAlignment(Qt.AlignCenter)
-        layout.addWidget(self.indicator_label)
-
-        # 标题与副标题垂直排布
-        text_layout = QVBoxLayout()
-        text_layout.setSpacing(2)
-
-        self.title_label = QLabel(title)
-        self.title_label.setStyleSheet("font-size: 13px; background: transparent; border: none;")
-        text_layout.addWidget(self.title_label)
-
-        self.sub_label = QLabel(subtitle)
-        self.sub_label.setStyleSheet("font-size: 11px; background: transparent; border: none;")
-        text_layout.addWidget(self.sub_label)
-        layout.addLayout(text_layout, 1)
-
-        # 右侧标签胶囊 (统一 78x24px 居中对齐，排版彻底规整)
-        self.tag_label = QLabel(tag)
-        self.tag_label.setFixedWidth(78)
-        self.tag_label.setFixedHeight(24)
-        self.tag_label.setAlignment(Qt.AlignCenter)
-        layout.addWidget(self.tag_label)
-
-        self.update_style()
-
-    def set_selected(self, selected: bool):
-        self.is_selected = selected
-        self.update_style()
-
-    def update_style(self):
-        if self.is_selected:
-            # 选中状态：中性深灰底色 + 1px 白色细线高亮
-            self.setStyleSheet("""
-                QFrame {
-                    background-color: #202026;
-                    border: 1px solid #e4e4e7;
-                    border-radius: 3px;
-                }
-            """)
-            self.indicator_label.setText("●")
-            self.indicator_label.setStyleSheet("color: #ffffff; font-size: 16px; font-weight: bold; border: none; background: transparent;")
-            self.title_label.setStyleSheet("color: #ffffff; font-size: 12px; font-weight: 600; border: none; background: transparent;")
-            self.sub_label.setStyleSheet("color: #a1a1aa; font-size: 11px; border: none; background: transparent;")
-            self.tag_label.setStyleSheet("""
-                background-color: #24252e;
-                color: #f4f4f5;
-                font-size: 11px;
-                font-weight: 600;
-                border: 1px solid #52525b;
-                border-radius: 3px;
-            """)
-        else:
-            # 未选中状态：纯粹中性微暗底色，右侧胶囊保留统一规整的平整边框
-            self.setStyleSheet("""
-                QFrame {
-                    background-color: #141417;
-                    border: 1px solid #202026;
-                    border-radius: 3px;
-                }
-                QFrame:hover {
-                    background-color: #1a1a1f;
-                    border-color: #2e2e36;
-                }
-            """)
-            self.indicator_label.setText("○")
-            self.indicator_label.setStyleSheet("color: #52525b; font-size: 14px; border: none; background: transparent;")
-            self.title_label.setStyleSheet("color: #a1a1aa; font-size: 12px; font-weight: 400; border: none; background: transparent;")
-            self.sub_label.setStyleSheet("color: #52525b; font-size: 11px; border: none; background: transparent;")
-            self.tag_label.setStyleSheet("""
-                background-color: #16161a;
-                color: #71717a;
-                font-size: 11px;
-                font-weight: 500;
-                border: 1px solid #27272f;
-                border-radius: 3px;
-            """)
-
-    def retranslate_ui(self, title: str, subtitle: str, tag: str):
-        self.title_label.setText(title)
-        self.sub_label.setText(subtitle)
-        self.tag_label.setText(tag)
-
-    def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
-            self.clicked.emit(self.index)
-
-
 class ProjectSetupWidget(QWidget):
     """商业级相册导入与启动配置统一工作面板"""
     browse_clicked = Signal()
     start_analysis_clicked = Signal(int, bool, str)  # keep_mode, dynamic_keep, cluster_mode
+    cancel_analysis_clicked = Signal()
     change_folder_clicked = Signal()
     return_workstation_clicked = Signal()
+    quick_resume_clicked = Signal()
+    recursive_toggled = Signal(bool)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -206,7 +104,6 @@ class ProjectSetupWidget(QWidget):
         self.total_jpg = 0
         self.total_raw = 0
         self.raw_exts_str = ""
-        self.selected_policy_index = 0  # 默认 0 = Top 1
         self.selected_cluster_mode = "standard"  # 默认连拍聚合度: 标准平衡
         self._init_ui()
 
@@ -427,41 +324,26 @@ class ProjectSetupWidget(QWidget):
             font-weight: 500;
         """)
         stats_box.addWidget(self.pill_raw)
+        stats_box.addStretch()
+
+        self.chk_recursive = QCheckBox(t("setup.include_subfolders"))
+        self.chk_recursive.setChecked(False)
+        self.chk_recursive.setCursor(Qt.PointingHandCursor)
+        self.chk_recursive.setStyleSheet("""
+            QCheckBox {
+                color: #a1a1aa;
+                font-size: 11px;
+                background: transparent;
+                border: none;
+                spacing: 6px;
+            }
+            QCheckBox:hover {
+                color: #e4e4e7;
+            }
+        """)
+        self.chk_recursive.toggled.connect(self.recursive_toggled.emit)
+        stats_box.addWidget(self.chk_recursive)
         card_layout.addLayout(stats_box)
-
-        # 4. 高辨识度分段卡片式每组保留策略
-        self.lbl_policy_header = QLabel(t("setup.policy_header"))
-        self.lbl_policy_header.setStyleSheet("color: #a1a1aa; font-weight: 600; font-size: 12px; border: none; background: transparent;")
-        card_layout.addWidget(self.lbl_policy_header)
-
-        self.policy_cards: List[PolicyOptionCard] = []
-
-        card_top1 = PolicyOptionCard(
-            0,
-            t("setup.policy_single_title"),
-            t("setup.policy_single_sub"),
-            t("setup.policy_single_tag")
-        )
-        card_top2 = PolicyOptionCard(
-            1,
-            t("setup.policy_top2_title"),
-            t("setup.policy_top2_sub"),
-            t("setup.policy_top2_tag")
-        )
-        card_dynamic = PolicyOptionCard(
-            2,
-            t("setup.policy_dynamic_title"),
-            t("setup.policy_dynamic_sub"),
-            t("setup.policy_dynamic_tag")
-        )
-
-        for c in [card_top1, card_top2, card_dynamic]:
-            c.clicked.connect(self._on_policy_card_clicked)
-            self.policy_cards.append(c)
-            card_layout.addWidget(c)
-
-        # 默认选中第 0 项
-        self._on_policy_card_clicked(0)
 
         # 4.2 连拍聚合去重程度
         cluster_row = QHBoxLayout()
@@ -484,6 +366,10 @@ class ProjectSetupWidget(QWidget):
 
         prog_header_row = QHBoxLayout()
         prog_header_row.setContentsMargins(0, 0, 0, 0)
+
+        self.lbl_progress_desc = QLabel("")
+        self.lbl_progress_desc.setStyleSheet("color: #a1a1aa; font-size: 11px; font-weight: 400;")
+        prog_header_row.addWidget(self.lbl_progress_desc)
         prog_header_row.addStretch()
 
         self.lbl_progress_pct = QLabel("0%")
@@ -501,7 +387,7 @@ class ProjectSetupWidget(QWidget):
                 border-radius: 2px;
             }
             QProgressBar::chunk {
-                background-color: #475569;
+                background-color: #3b82f6;
                 border-radius: 1px;
             }
         """)
@@ -509,7 +395,15 @@ class ProjectSetupWidget(QWidget):
         self.progress_container.setVisible(False)
         card_layout.addWidget(self.progress_container)
 
-        # 6. 核心启动按钮 (专业深色，杜绝高饱和纯绿)
+        # 6. 核心启动按钮与取消按钮行 (专业深色，杜绝高饱和纯绿)
+        self.lbl_selection_rule = QLabel(t('setup.selection_rule'))
+        self.lbl_selection_rule.setWordWrap(True)
+        self.lbl_selection_rule.setStyleSheet('color: #8c929e; font-size: 11px; border: none; background: transparent;')
+        card_layout.addWidget(self.lbl_selection_rule)
+
+        action_row = QHBoxLayout()
+        action_row.setSpacing(8)
+
         self.btn_start = QPushButton(t("setup.start_cull_simple"))
         self.btn_start.setFixedHeight(38)
         self.btn_start.setCursor(Qt.PointingHandCursor)
@@ -536,16 +430,60 @@ class ProjectSetupWidget(QWidget):
             }
         """)
         self.btn_start.clicked.connect(self._on_start_clicked)
-        card_layout.addWidget(self.btn_start)
+        action_row.addWidget(self.btn_start, 1)
+
+        self.btn_cancel_analysis = QPushButton(t("setup.btn_cancel"))
+        self.btn_cancel_analysis.setFixedHeight(38)
+        self.btn_cancel_analysis.setFixedWidth(96)
+        self.btn_cancel_analysis.setCursor(Qt.PointingHandCursor)
+        self.btn_cancel_analysis.setVisible(False)
+        self.btn_cancel_analysis.setStyleSheet("""
+            QPushButton {
+                background-color: #1c191b;
+                border: 1px solid #4c262b;
+                border-radius: 3px;
+                color: #fca5a5;
+                font-size: 12px;
+                font-weight: 600;
+            }
+            QPushButton:hover {
+                background-color: #2a1d20;
+                border-color: #ef4444;
+                color: #ffffff;
+            }
+            QPushButton:disabled {
+                background-color: #16181e;
+                border-color: #232730;
+                color: #52525b;
+            }
+        """)
+        self.btn_cancel_analysis.clicked.connect(self._on_cancel_clicked)
+        action_row.addWidget(self.btn_cancel_analysis)
+        self.btn_quick_resume = QPushButton(t("setup.quick_resume"))
+        self.btn_quick_resume.setFixedHeight(34)
+        self.btn_quick_resume.setCursor(Qt.PointingHandCursor)
+        self.btn_quick_resume.setVisible(False)
+        self.btn_quick_resume.setStyleSheet("""
+            QPushButton {
+                background-color: #182330;
+                border: 1px solid #38bdf8;
+                border-radius: 3px;
+                color: #e0f2fe;
+                font-size: 12px;
+                font-weight: 600;
+            }
+            QPushButton:hover {
+                background-color: #1f3145;
+                color: #ffffff;
+            }
+        """)
+        self.btn_quick_resume.clicked.connect(self.quick_resume_clicked.emit)
+        card_layout.addWidget(self.btn_quick_resume)
+
+        card_layout.addLayout(action_row)
 
         layout.addWidget(card)
         return page
-
-    def _on_policy_card_clicked(self, index: int):
-        """切换保留策略卡片选中态"""
-        self.selected_policy_index = index
-        for c in self.policy_cards:
-            c.set_selected(c.index == index)
 
     def show_empty(self):
         """显示初始空状态"""
@@ -587,23 +525,42 @@ class ProjectSetupWidget(QWidget):
         self.btn_start.setText(t("setup.start_cull", count=total_jpg))
         self.stack.setCurrentIndex(1)
 
+    def set_has_cached_session(self, has_session: bool):
+        """控制是否显示【秒开上次分析结果】快捷入口"""
+        if hasattr(self, "btn_quick_resume"):
+            self.btn_quick_resume.setVisible(has_session)
+
     def set_has_analyzed_results(self, has_results: bool):
         """控制是否显示【返回选片结果】入口 (确保用户绝不丢失已选片结果)"""
         self.btn_return_workstation.setVisible(has_results)
 
-    def set_analyzing(self, is_running: bool, step_desc: str = "", progress_pct: int = 0):
-        """更新分析进行中的状态与进度条"""
+    def set_analyzing(self, is_running: bool, step_desc: str = "", progress_pct: int = 0, allow_cancel: bool = False):
+        """更新分析进行中的状态、进度条与取消按钮"""
         self.progress_container.setVisible(is_running)
         self.btn_start.setEnabled(not is_running)
+        if hasattr(self, "btn_cancel_analysis"):
+            self.btn_cancel_analysis.setVisible(is_running and allow_cancel)
+            if not is_running:
+                self.btn_cancel_analysis.setEnabled(True)
+                self.btn_cancel_analysis.setText(t("setup.btn_cancel"))
         if is_running:
             self.btn_start.setText(t("setup.culling_running"))
+            if hasattr(self, "lbl_progress_desc"):
+                self.lbl_progress_desc.setText(step_desc)
             self.lbl_progress_pct.setText(f"{progress_pct}%")
             self.progress_bar.setValue(progress_pct)
         else:
+            if hasattr(self, "lbl_progress_desc"):
+                self.lbl_progress_desc.setText("")
             if self.total_jpg > 0:
                 self.btn_start.setText(t("setup.start_cull", count=self.total_jpg))
             else:
                 self.btn_start.setText(t("setup.start_cull_simple"))
+
+    def _on_cancel_clicked(self):
+        self.btn_cancel_analysis.setEnabled(False)
+        self.btn_cancel_analysis.setText(t("setup.btn_cancelling"))
+        self.cancel_analysis_clicked.emit()
 
     def retranslate_ui(self):
         """响应多语言切换，即时刷新界面文案"""
@@ -615,16 +572,14 @@ class ProjectSetupWidget(QWidget):
             self.lbl_folder_name.setText(t("setup.ready_title"))
         self.btn_return_workstation.setText(t("setup.back_to_picks"))
         self.btn_change.setText(t("setup.select_other"))
-        self.lbl_policy_header.setText(t("setup.policy_header"))
         self.lbl_cluster_header.setText(t("setup.cluster_header"))
-
-        policy_texts = [
-            (t("setup.policy_single_title"), t("setup.policy_single_sub"), t("setup.policy_single_tag")),
-            (t("setup.policy_top2_title"), t("setup.policy_top2_sub"), t("setup.policy_top2_tag")),
-            (t("setup.policy_dynamic_title"), t("setup.policy_dynamic_sub"), t("setup.policy_dynamic_tag")),
-        ]
-        for card, (title, sub, tag) in zip(self.policy_cards, policy_texts):
-            card.retranslate_ui(title, sub, tag)
+        self.lbl_selection_rule.setText(t("setup.selection_rule"))
+        if hasattr(self, "chk_recursive"):
+            self.chk_recursive.setText(t("setup.include_subfolders"))
+        if hasattr(self, "btn_quick_resume"):
+            self.btn_quick_resume.setText(t("setup.quick_resume"))
+        if hasattr(self, "btn_cancel_analysis") and self.btn_cancel_analysis.isEnabled():
+            self.btn_cancel_analysis.setText(t("setup.btn_cancel"))
 
         self.cluster_switcher.retranslate_ui()
 
@@ -645,17 +600,7 @@ class ProjectSetupWidget(QWidget):
         self.selected_cluster_mode = mode
 
     def _on_start_clicked(self):
-        if self.selected_policy_index == 0:
-            keep_mode = 1
-            dynamic_keep = False
-        elif self.selected_policy_index == 1:
-            keep_mode = 2
-            dynamic_keep = False
-        else:
-            keep_mode = 1
-            dynamic_keep = True
-
-        self.start_analysis_clicked.emit(keep_mode, dynamic_keep, self.selected_cluster_mode)
+        self.start_analysis_clicked.emit(1, False, self.selected_cluster_mode)
 
 
 # 保留别名兼容老代码

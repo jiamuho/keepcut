@@ -40,3 +40,19 @@ _精选/
 .keepcut_undo_manifest.json
 user_profile.json
 scratch/
+assets/models/portrait/*.task
+assets/models/portrait/*.onnx
+assets/models/portrait/*.tflite
+releases/
+.build-venv/
+packaging/staging/
+
+# Promo Video (Remotion) & Local Working Drafts
+promo_video/
+.remotion/
+微信图片_*.jpg
+KeepCut_商业化完成度评判与改进方案.md
+KeepCut_AI动效宣传与教程视频制作方案.md
+KeepCut_项目全周期开发实录与业务赋能案例文档.md
+KeepCut_项目技术说明文档.md
+KeepCut选片模式深度评估与升级方案.md

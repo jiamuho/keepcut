@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from core.data_models import ImageItem
+from utils.app_paths import data_dir
 
 
 @dataclass
@@ -16,11 +17,11 @@ class UserPreference:
     """用户偏好模型参数配置"""
     # 软性指标权重 (总和归一化为 1.0)
     weights: Dict[str, float] = field(default_factory=lambda: {
-        "sharpness": 0.35,     # 人脸/眼部焦点锐度
-        "eye_openness": 0.25,  # 睁眼饱满度
-        "smile": 0.20,         # 表情与自然度
-        "pose": 0.10,          # 头部角度立体度
-        "aesthetic": 0.10,     # 全局光影构图
+        "sharpness": 0.32,
+        "eye_openness": 0.24,
+        "lighting": 0.15,
+        "pose": 0.15,
+        "smile": 0.14,
     })
     # 硬指标底线 (不可突破的防走偏防线)
     min_sharpness_threshold: float = 15.0
@@ -36,12 +37,7 @@ class PreferenceLearner:
 
     def __init__(self, profile_path: Optional[str | Path] = None):
         if profile_path is None:
-            new_path = Path.home() / ".keepcut" / "user_profile.json"
-            old_path = Path.home() / ".glint" / "user_profile.json"
-            if not new_path.exists() and old_path.exists():
-                profile_path = old_path
-            else:
-                profile_path = new_path
+            profile_path = data_dir() / "user_profile.json"
         self.profile_path = Path(profile_path)
         self.preference = self.load_preference()
 
@@ -52,7 +48,7 @@ class PreferenceLearner:
                 with open(self.profile_path, "r", encoding="utf-8") as f:
                     data = json.load(f)
                 return UserPreference(
-                    weights=data.get("weights", {}),
+                    weights=data.get("weights") or UserPreference().weights,
                     min_sharpness_threshold=data.get("min_sharpness_threshold", 25.0),
                     min_blink_threshold=data.get("min_blink_threshold", 0.35),
                     damping_factor=data.get("damping_factor", 0.02),

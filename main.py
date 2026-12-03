@@ -7,7 +7,7 @@ import sys
 import os
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
-from ui.main_window import MainWindow
+from utils.app_paths import APP_VERSION
 
 
 def _init_windows_runtime():
@@ -42,6 +42,13 @@ def _init_windows_runtime():
 
 def main():
     _init_windows_runtime()
+    if '--self-test' in sys.argv:
+        from core.diagnostics import run
+        index = sys.argv.index('--self-test')
+        if index + 1 >= len(sys.argv):
+            raise SystemExit('--self-test requires an output JSON path')
+        raise SystemExit(run(sys.argv[index + 1]))
+    from ui.main_window import MainWindow
 
     # 针对 Windows 高分屏 (High DPI) 进行自适应缩放优化
     QApplication.setHighDpiScaleFactorRoundingPolicy(
@@ -52,6 +59,16 @@ def main():
     app.setApplicationName("KeepCut")
     app.setApplicationDisplayName("KeepCut (定格)")
     app.setOrganizationName("KeepCutStudio")
+    app.setApplicationVersion(APP_VERSION)
+
+    from utils.beta_guard import check_beta_status
+    beta = check_beta_status()
+    if beta.expired:
+        from PySide6.QtWidgets import QMessageBox
+        from utils.i18n import t
+        msg = t("beta.clock_msg") if beta.clock_tampered else t("beta.expired_msg", date=beta.expiry_date.isoformat())
+        QMessageBox.information(None, t("beta.expired_title"), msg)
+        sys.exit(0)
 
     window = MainWindow()
     window.show()
@@ -60,4 +77,6 @@ def main():
 
 
 if __name__ == "__main__":
+    import multiprocessing
+    multiprocessing.freeze_support()
     main()

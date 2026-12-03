@@ -9,14 +9,15 @@
 
 from pathlib import Path
 from typing import Optional
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtWidgets import (
     QApplication, QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QCheckBox, QWidget, QFrame
+    QCheckBox, QWidget, QFrame, QTextBrowser, QFileDialog, QMessageBox
 )
 
 from utils.i18n import i18n, t
 from learner.preference_learner import PreferenceLearner
+from utils.app_paths import resource_path
 
 _CHECK_ICON_PATH = (Path(__file__).resolve().parent.parent.parent / "assets" / "icons" / "check.svg").as_posix()
 
@@ -44,7 +45,7 @@ class PreferencesDialog(QDialog):
         self.selected_language: str = i18n.language
         self.rb_zh = _LangRadioProxy(self, "zh")
         self.rb_en = _LangRadioProxy(self, "en")
-        self.setFixedSize(400, 430)
+        self.setFixedSize(400, 460)
         self.setStyleSheet("background-color: #121215; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif;")
         
         self._btn_copy_qss = """
@@ -204,6 +205,16 @@ class PreferencesDialog(QDialog):
         lbl_app_name.setStyleSheet("color: #ffffff; font-size: 12px; font-weight: 600; border: none; background: transparent;")
         about_layout.addWidget(lbl_app_name)
 
+        from utils.beta_guard import check_beta_status
+        beta_info = check_beta_status()
+        lbl_beta_exp = QLabel(
+            f"<span style='color: #71717a;'>{t('beta.valid_until')}: </span>"
+            f"<span style='color: #a1a1aa; font-weight: 500;'>{beta_info.expiry_date.isoformat()}</span>"
+        )
+        lbl_beta_exp.setTextFormat(Qt.RichText)
+        lbl_beta_exp.setStyleSheet("font-size: 11px; border: none; background: transparent;")
+        about_layout.addWidget(lbl_beta_exp)
+
         # 作者行
         row_author = QHBoxLayout()
         lbl_author = QLabel(f"<span style='color: #71717a;'>{t('pref.author_label')}: </span><span style='color: #d4d4d8; font-weight: 500;'>{t('pref.author_val')}</span>")
@@ -248,6 +259,20 @@ class PreferencesDialog(QDialog):
         about_layout.addLayout(row_wechat)
 
         sec_about.addWidget(about_card)
+        meta_btn_row = QHBoxLayout()
+        meta_btn_row.setSpacing(8)
+        license_button = QPushButton(t('pref.licenses'))
+        license_button.setCursor(Qt.PointingHandCursor)
+        license_button.setStyleSheet(self._btn_copy_qss)
+        license_button.clicked.connect(self._show_licenses)
+        meta_btn_row.addWidget(license_button, 1)
+
+        self.btn_export_diag = QPushButton(t('pref.export_diag'))
+        self.btn_export_diag.setCursor(Qt.PointingHandCursor)
+        self.btn_export_diag.setStyleSheet(self._btn_copy_qss)
+        self.btn_export_diag.clicked.connect(self._export_diagnostics)
+        meta_btn_row.addWidget(self.btn_export_diag, 1)
+        sec_about.addLayout(meta_btn_row)
         layout.addLayout(sec_about)
 
         # 4. 内联非阻塞防呆警告标签
@@ -303,6 +328,37 @@ class PreferencesDialog(QDialog):
 
         # 应用当前语言按钮样式
         self._update_lang_button_styles()
+
+    def _show_licenses(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle(t('pref.licenses'))
+        dialog.resize(720, 530)
+        layout = QVBoxLayout(dialog)
+        browser = QTextBrowser()
+        browser.setOpenExternalLinks(True)
+        notices = resource_path('assets/legal/THIRD_PARTY_NOTICES.html')
+        if notices.exists():
+            browser.setSource(QUrl.fromLocalFile(str(notices)))
+        else:
+            browser.setPlainText('Qt / PySide6: LGPL-3.0. Model and component licenses are included in release packages.')
+        layout.addWidget(browser)
+        dialog.exec()
+
+    def _export_diagnostics(self):
+        dest, _ = QFileDialog.getSaveFileName(
+            self,
+            t("pref.export_diag"),
+            "keepcut-diagnostics.json",
+            "JSON (*.json)"
+        )
+        if not dest:
+            return
+        try:
+            from utils.diagnostics_export import export_sanitized_diagnostics
+            out = export_sanitized_diagnostics(dest)
+            QMessageBox.information(self, t("pref.export_diag"), t("pref.diag_saved", path=out))
+        except Exception as exc:
+            QMessageBox.critical(self, t("pref.export_diag"), str(exc))
 
     def _copy_text(self, text: str, btn: QPushButton):
         """一键复制并提供温和翡翠绿短暂反馈"""

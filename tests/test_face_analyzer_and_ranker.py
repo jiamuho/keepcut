@@ -85,7 +85,7 @@ def test_photo_ranker_veto_and_scoring():
 
 
 def test_dynamic_keep_count():
-    """测试动态分差保留逻辑 (两张都很优秀时同时精选)"""
+    """旧版动态参数也必须遵守每组最多一张"""
     ranker = PhotoRanker(dynamic_margin_ratio=0.05)
 
     item1 = ImageItem(stem="A", jpg_path=Path("A.JPG"))
@@ -98,9 +98,9 @@ def test_dynamic_keep_count():
     group = BurstGroup(group_id="G_002", items=[item1, item2])
     ranker.rank_group(group, keep_count=1, dynamic_keep=True)
 
-    # 虽指定 keep_count=1，但因分差极小，两张应均被标记为精选
+    # 同分或接近同分也只能选择一张
     assert item1.is_selected is True
-    assert item2.is_selected is True
+    assert item2.is_selected is False
 
 
 def test_face_analyzer_rotation_detection(tmp_path):
