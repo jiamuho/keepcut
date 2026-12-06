@@ -99,3 +99,10 @@ AI 只做初筛，最终审美完全由你掌控：
 ## 💬 公开内测反馈
 这是个人业余时间维护的开源项目，欢迎各位摄影师和摄友实测吐槽！
 使用中遇到任何 Bug、误判案例或想要的新功能，欢迎直接提 [GitHub Issue](https://github.com/jiamuho/keepcut/issues)，我看到就会持续迭代改进。
+
+---
+
+## 📄 开源协议与版权说明 (License)
+- 本开源版（KeepCut Community）采用 **[GNU General Public License v3.0 (GPL-3.0)](./LICENSE)** 协议开源，个人用户可永久免费使用。
+- 依据 GPL-3.0 协议，任何修改或基于本项目的衍生分发版本必须同样开源，**禁止直接闭源打包转售**。
+- **商业双授权（Dual Licensing）**：作者（jiamuho）保留本项目完整版权与商业授权权利；如需闭源商业授权或定制合作，请联系：`jiamu01@qq.com`。
